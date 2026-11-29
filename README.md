@@ -12,7 +12,13 @@
 * статистика G-code (размер, число слоёв, примерное время из `;TIME:`);
 * 2D-превью выбранного слоя с ползунком;
 * сохранение G-code в `Загрузки` через MediaStore;
-* импорт профилей Cura (`settings`-JSON) с ПК и экспорт текущего профиля обратно;
+* импорт профилей Cura с ПК: JSON и настоящие `.curaprofile` (ZIP с INI-секциями);
+  экспорт текущего профиля обратно в JSON;
+* запоминание последнего использованного профиля между запусками;
+* поворот модели только после нажатия кнопки «Поворот модели» (иначе экран листается);
+* индикатор выполнения слайсинга (этап + процент) от самого CuraEngine;
+* режим эксперта с ~20 дополнительными параметрами слайсинга;
+* интерфейс на русском и английском, переключатель `RU / EN`;
 * подключение к **OctoPrint** и **Klipper (Moonraker)**: проверка связи, загрузка
   G-code, запуск печати и запрос статуса.
 
@@ -32,7 +38,9 @@ Android NDK — отдельный большой проект. Версия **4
 app/src/main/cpp/         JNI-мост + CMake, собирающий CuraEngine в .so
 app/src/main/java/...     Kotlin UI, ProfileManager, PrinterClient, превью STL/слоёв
 app/src/main/assets/definitions/  definition-файлы Cura 4.13.2
-vendor/curaengine-4.13.2/ исходники ядра (AGPLv3)
+app/src/main/res/values*/strings.xml  локализация RU/EN
+vendor/curaengine-4.13.2/ исходники ядра (AGPLv3, с JNI-хуками прогресса в
+                          CommandLine.cpp и Progress.cpp)
 vendor/deps/rapidjson/    заголовки RapidJSON (MIT)
 vendor/deps/stb/          заголовки stb (public domain)
 tools/                    генератор исходников, тестовый STL, mock-сервер принтера

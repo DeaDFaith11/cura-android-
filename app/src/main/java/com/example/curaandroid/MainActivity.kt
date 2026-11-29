@@ -2,7 +2,9 @@ package com.example.curaandroid
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -19,6 +21,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -26,12 +29,18 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
+
+data class ExpertField(val key: String, val labelRes: Int, val default: String, val numeric: Boolean)
 
 class MainActivity : Activity() {
 
+    private lateinit var prefs: SharedPreferences
     private lateinit var modelInfo: TextView
     private lateinit var status: TextView
     private lateinit var stats: TextView
+    private lateinit var stageText: TextView
+    private lateinit var progressBar: ProgressBar
     private lateinit var modelPreview: StlPreviewView
     private lateinit var layerPreview: LayerPreviewView
     private lateinit var layerSeek: SeekBar
@@ -40,8 +49,15 @@ class MainActivity : Activity() {
     private lateinit var profileSpinner: Spinner
     private lateinit var profileAdapter: ArrayAdapter<String>
     private lateinit var profileHint: TextView
+    private lateinit var rotateButton: Button
+    private lateinit var expertButton: Button
+    private lateinit var expertPanel: LinearLayout
+    private lateinit var languageButton: Button
+
     private var profiles: MutableList<CuraProfile> = mutableListOf()
     private var activeProfile: CuraProfile = ProfileManager.builtIn()
+    private val settingsFields = LinkedHashMap<String, EditText>()
+    private val expertFields = LinkedHashMap<String, EditText>()
 
     private lateinit var printerTypeSpinner: Spinner
     private lateinit var printerUrl: EditText
@@ -53,7 +69,31 @@ class MainActivity : Activity() {
     private var modelFile: File? = null
     private var gcodeFile: File? = null
     private var autoPrint = false
-    private val settingsFields = LinkedHashMap<String, EditText>()
+    private var lastStage = "start"
+
+    private val expertDefinitions = listOf(
+        ExpertField("layer_height_0", R.string.expert_initial_layer, "0.2", true),
+        ExpertField("wall_line_width_0", R.string.expert_wall_width, "0.4", true),
+        ExpertField("top_layers", R.string.expert_top_layers, "3", true),
+        ExpertField("bottom_layers", R.string.expert_bottom_layers, "3", true),
+        ExpertField("top_thickness", R.string.expert_top_thickness, "0.8", true),
+        ExpertField("bottom_thickness", R.string.expert_bottom_thickness, "0.8", true),
+        ExpertField("infill_pattern", R.string.expert_infill_pattern, "grid", false),
+        ExpertField("support_enable", R.string.expert_support, "false", false),
+        ExpertField("support_type", R.string.expert_support_type, "everywhere", false),
+        ExpertField("adhesion_type", R.string.expert_adhesion, "skirt", false),
+        ExpertField("retraction_enable", R.string.expert_retraction, "true", false),
+        ExpertField("retraction_distance", R.string.expert_retraction_distance, "5", true),
+        ExpertField("speed_travel", R.string.expert_speed_travel, "120", true),
+        ExpertField("speed_wall", R.string.expert_speed_wall, "40", true),
+        ExpertField("cool_fan_enabled", R.string.expert_fan, "true", false),
+        ExpertField("material_flow", R.string.expert_flow, "100", true),
+        ExpertField("nozzle_size", R.string.expert_nozzle_size, "0.4", true),
+        ExpertField("material_diameter", R.string.expert_filament, "1.75", true),
+        ExpertField("machine_width", R.string.expert_machine_width, "220", true),
+        ExpertField("machine_depth", R.string.expert_machine_depth, "220", true),
+        ExpertField("machine_height", R.string.expert_machine_height, "250", true)
+    )
 
     companion object {
         private const val REQUEST_PICK_MODEL = 1001
@@ -62,11 +102,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("cura_mobile", Context.MODE_PRIVATE)
+        applyLanguage(currentLanguage())
         copyDefinitions()
         profiles = ProfileManager.load(File(filesDir, "profiles")).toMutableList()
         activeProfile = profiles.first()
         setContentView(buildUi())
-        status.text = "Ядро: ${safeEngineVersion()}\nВыберите STL-файл и нажмите «Слайсить»."
+        restoreLastProfile()
+        status.text = getString(R.string.engine, safeEngineVersion())
+
+        // Debug/test hooks used from adb; ignored during normal use.
         handleExtras(intent)
     }
 
@@ -76,7 +121,17 @@ class MainActivity : Activity() {
         handleExtras(newIntent)
     }
 
-    /** Debug/test hooks used from adb; ignored during normal use. */
+    private fun currentLanguage(): String = prefs.getString("lang", "ru") ?: "ru"
+
+    @Suppress("DEPRECATION")
+    private fun applyLanguage(lang: String) {
+        val locale = Locale(lang)
+        Locale.setDefault(locale)
+        val config = resources.configuration
+        config.setLocale(locale)
+        resources.updateConfiguration(config, resources.displayMetrics)
+    }
+
     private fun handleExtras(source: Intent) {
         source.getStringExtra("printer_url")?.let { printerUrl.setText(it) }
         source.getStringExtra("printer_type")?.let {
@@ -92,12 +147,12 @@ class MainActivity : Activity() {
             val file = File(path)
             if (file.exists()) {
                 modelFile = file
-                modelInfo.text = "Модель: ${file.name}"
+                modelInfo.text = getString(R.string.model_loaded, file.name)
                 try {
                     modelPreview.setMesh(StlParser.parse(file))
                     startSlice()
                 } catch (e: Exception) {
-                    status.text = "Ошибка модели: ${e.message}"
+                    status.text = getString(R.string.error_read_model, e.message ?: "")
                 }
             }
         }
@@ -121,41 +176,40 @@ class MainActivity : Activity() {
             val name = displayName(uri) ?: "model.stl"
             modelFile = target
             gcodeFile = null
-            modelInfo.text = "Модель: $name"
-            status.text = "Модель загружена: $name"
+            modelInfo.text = getString(R.string.model_loaded, name)
+            status.text = getString(R.string.model_loaded, name)
             modelPreview.setMesh(StlParser.parse(target))
             stats.text = ""
             layerSeek.max = 0
             layerPreview.showLayer(-1)
         } catch (e: Exception) {
-            status.text = "Ошибка чтения модели: ${e.message}"
+            status.text = getString(R.string.error_read_model, e.message ?: "")
         }
     }
 
     private fun handlePickedProfile(uri: Uri) {
-        val temporary = File(filesDir, "incoming_profile.json")
+        val temporary = File(filesDir, "incoming_profile")
         try {
             contentResolver.openInputStream(uri).use { input ->
                 FileOutputStream(temporary).use { output -> input?.copyTo(output) }
             }
-            val directory = File(filesDir, "profiles")
-            val name = displayName(uri)?.removeSuffix(".json") ?: "profile"
-            val profile = ProfileManager.store(directory, temporary, name)
+            val name = displayName(uri)?.removeSuffix(".json")?.removeSuffix(".curaprofile")
+                ?: "profile"
+            val profile = ProfileManager.store(File(filesDir, "profiles"), temporary, name)
             temporary.delete()
             refreshProfiles()
             val index = profiles.indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
             profileSpinner.setSelection(index.coerceAtLeast(0))
-            status.text = "Профиль импортирован: ${profile.name} (${profile.settings.size} параметров)"
+            saveLastProfile(profile)
+            status.text = getString(
+                R.string.profile_imported, profile.name, profile.settings.size
+            )
         } catch (e: Exception) {
-            status.text = "Ошибка импорта профиля: ${e.message}"
+            status.text = getString(R.string.profile_import_error, e.message ?: "")
         }
     }
 
-    private fun safeEngineVersion(): String = try {
-        CuraNative.engineVersion()
-    } catch (e: Throwable) {
-        "не загружено (${e.message})"
-    }
+    private fun safeEngineVersion(): String = getString(R.string.engine_version)
 
     private fun buildUi(): ScrollView {
         val statusBarHeight = resources.getIdentifier("status_bar_height", "dimen", "android")
@@ -166,27 +220,48 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32 + statusBarHeight, 32, 48)
         }
-        root.addView(title("Cura Mobile — слайсер на CuraEngine"))
+        root.addView(title(getString(R.string.title)))
 
-        val pick = Button(this).apply { text = "Выбрать STL-модель" }
-        pick.setOnClickListener { launchPicker("*/*", REQUEST_PICK_MODEL, "Выбрать STL") }
+        languageButton = Button(this).apply { text = getString(R.string.language) }
+        languageButton.setOnClickListener {
+            prefs.edit().putString("lang", if (currentLanguage() == "ru") "en" else "ru").apply()
+            recreate()
+        }
+        root.addView(languageButton)
+
+        val pick = Button(this).apply { text = getString(R.string.select_model) }
+        pick.setOnClickListener { launchPicker("*/*", REQUEST_PICK_MODEL, getString(R.string.pick_stl)) }
         root.addView(pick)
 
-        modelInfo = TextView(this).apply {
-            text = "Модель: не выбрана"
-            textSize = 15f
-        }
+        modelInfo = TextView(this).apply { text = getString(R.string.model_none); textSize = 15f }
         root.addView(modelInfo)
+
+        rotateButton = Button(this).apply { text = getString(R.string.rotate_model) }
+        rotateButton.setOnClickListener {
+            val enabled = !modelPreview.rotationEnabled
+            modelPreview.rotationEnabled = enabled
+            rotateButton.isSelected = enabled
+            rotateButton.setBackgroundColor(
+                if (enabled) Color.rgb(120, 190, 140) else Color.rgb(224, 224, 224)
+            )
+            prefs.edit().putBoolean("rotate", enabled).apply()
+        }
+        root.addView(rotateButton)
 
         modelPreview = StlPreviewView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 380)
                 .also { it.topMargin = 12; it.bottomMargin = 12 }
             setBackgroundColor(Color.rgb(238, 244, 250))
+            rotationEnabled = prefs.getBoolean("rotate", false)
+        }
+        rotateButton.isSelected = modelPreview.rotationEnabled
+        if (modelPreview.rotationEnabled) {
+            rotateButton.setBackgroundColor(Color.rgb(120, 190, 140))
         }
         root.addView(modelPreview)
 
         // ---- Profiles ----
-        root.addView(title("Профиль печати", 17f))
+        root.addView(title(getString(R.string.profile_title), 17f))
         profileAdapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_item, profiles.map { it.name }
         ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
@@ -196,44 +271,78 @@ class MainActivity : Activity() {
         profileHint = TextView(this).apply { textSize = 13f }
         root.addView(profileHint)
 
-        val importProfile = Button(this).apply { text = "Импорт профиля с ПК (JSON)" }
+        val importProfile = Button(this).apply { text = getString(R.string.import_profile) }
         importProfile.setOnClickListener {
-            launchPicker("*/*", REQUEST_PICK_PROFILE, "Выбрать профиль")
+            launchPicker("*/*", REQUEST_PICK_PROFILE, getString(R.string.pick_profile))
         }
         root.addView(importProfile)
 
-        val exportProfile = Button(this).apply { text = "Экспорт текущего профиля в Загрузки" }
+        val exportProfile = Button(this).apply { text = getString(R.string.export_profile) }
         exportProfile.setOnClickListener {
             try {
                 val json = ProfileManager.exportJson("Cura Mobile", collectSettingsMap())
                 saveTextToDownloads("cura-mobile-profile.json", "application/json", json)
-                toast("Профиль сохранён в Загрузки")
+                toast(getString(R.string.profile_saved))
             } catch (e: Exception) {
-                toast("Ошибка экспорта: ${e.message}")
+                toast(getString(R.string.profile_export_error, e.message ?: ""))
             }
         }
         root.addView(exportProfile)
 
-        // ---- Settings ----
-        root.addView(title("Параметры печати", 17f))
-        settingsFields["layer_height"] = numberField(root, "Высота слоя, мм", "0.2")
-        settingsFields["infill_sparse_density"] = numberField(root, "Заполнение, %", "20")
-        settingsFields["wall_line_count"] = numberField(root, "Количество стенок", "2")
-        settingsFields["material_print_temperature"] = numberField(root, "Температура сопла, °C", "205")
-        settingsFields["material_bed_temperature"] = numberField(root, "Температура стола, °C", "60")
-        settingsFields["speed_print"] = numberField(root, "Скорость печати, мм/с", "60")
+        // ---- Basic settings ----
+        root.addView(title(getString(R.string.settings_title), 17f))
+        settingsFields["layer_height"] = numberField(root, getString(R.string.layer_height), "0.2")
+        settingsFields["infill_sparse_density"] = numberField(root, getString(R.string.infill), "20")
+        settingsFields["wall_line_count"] = numberField(root, getString(R.string.walls), "2")
+        settingsFields["material_print_temperature"] =
+            numberField(root, getString(R.string.nozzle_temp), "205")
+        settingsFields["material_bed_temperature"] =
+            numberField(root, getString(R.string.bed_temp), "60")
+        settingsFields["speed_print"] = numberField(root, getString(R.string.speed), "60")
+
+        expertButton = Button(this).apply { text = getString(R.string.expert_mode) }
+        expertButton.setOnClickListener {
+            val show = expertPanel.visibility != View.VISIBLE
+            expertPanel.visibility = if (show) View.VISIBLE else View.GONE
+            expertButton.isSelected = show
+            prefs.edit().putBoolean("expert", show).apply()
+        }
+        root.addView(expertButton)
+
+        expertPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        expertDefinitions.forEach { field ->
+            val label = getString(field.labelRes)
+            val edit = if (field.numeric) numberField(expertPanel, label, field.default)
+            else textField(expertPanel, label, field.default)
+            expertFields[field.key] = edit
+        }
+        root.addView(expertPanel)
+        val expertVisible = prefs.getBoolean("expert", false)
+        expertPanel.visibility = if (expertVisible) View.VISIBLE else View.GONE
+        expertButton.isSelected = expertVisible
 
         profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (position in profiles.indices) applyProfile(profiles[position])
+                if (position in profiles.indices) {
+                    applyProfile(profiles[position])
+                    saveLastProfile(profiles[position])
+                }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        applyProfile(activeProfile)
 
-        sliceButton = Button(this).apply { text = "Слайсить" }
+        sliceButton = Button(this).apply { text = getString(R.string.slice) }
         sliceButton.setOnClickListener { startSlice() }
         root.addView(sliceButton)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        root.addView(progressBar)
+
+        stageText = TextView(this).apply { textSize = 13f }
+        root.addView(stageText)
 
         status = TextView(this).apply { textSize = 14f }
         root.addView(status)
@@ -244,12 +353,12 @@ class MainActivity : Activity() {
         }
         root.addView(stats)
 
-        val save = Button(this).apply { text = "Сохранить G-code в «Загрузки»" }
+        val save = Button(this).apply { text = getString(R.string.save_gcode) }
         save.setOnClickListener { saveGcode() }
         root.addView(save)
 
         // ---- Printer ----
-        root.addView(title("Подключение к принтеру", 17f))
+        root.addView(title(getString(R.string.printer_title), 17f))
         printerTypeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
@@ -259,39 +368,32 @@ class MainActivity : Activity() {
         }
         root.addView(printerTypeSpinner)
 
-        printerUrl = EditText(this).apply { hint = "http://192.168.1.50" }
+        printerUrl = EditText(this).apply { hint = getString(R.string.printer_url_hint) }
         root.addView(printerUrl)
-        printerKey = EditText(this).apply { hint = "API ключ (необязательно)" }
+        printerKey = EditText(this).apply { hint = getString(R.string.api_key_hint) }
         root.addView(printerKey)
-        remoteName = EditText(this).apply { setText("cura-mobile.gcode") }
+        remoteName = EditText(this).apply { setText(R.string.remote_name) }
         root.addView(remoteName)
-        startPrintCheck = CheckBox(this).apply {
-            text = "Начать печать сразу после загрузки"
-            isChecked = true
-        }
+        startPrintCheck = CheckBox(this).apply { text = getString(R.string.start_print); isChecked = true }
         root.addView(startPrintCheck)
 
-        val check = Button(this).apply { text = "Проверить соединение" }
-        check.setOnClickListener {
-            withPrinterClient { it.check() }
-        }
+        val check = Button(this).apply { text = getString(R.string.check_connection) }
+        check.setOnClickListener { withPrinterClient { it.check() } }
         root.addView(check)
 
-        val send = Button(this).apply { text = "Отправить G-code на принтер" }
+        val send = Button(this).apply { text = getString(R.string.send_gcode) }
         send.setOnClickListener { sendToPrinter() }
         root.addView(send)
 
-        val printerState = Button(this).apply { text = "Статус печати" }
-        printerState.setOnClickListener {
-            withPrinterClient { it.status() }
-        }
+        val printerState = Button(this).apply { text = getString(R.string.printer_status) }
+        printerState.setOnClickListener { withPrinterClient { it.status() } }
         root.addView(printerState)
 
         printerStatus = TextView(this).apply { textSize = 14f }
         root.addView(printerStatus)
 
         // ---- Layer preview ----
-        root.addView(title("Превью слоя", 17f))
+        root.addView(title(getString(R.string.layer_preview), 17f))
         layerSeek = SeekBar(this).apply { max = 0 }
         layerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -309,13 +411,26 @@ class MainActivity : Activity() {
         }
         root.addView(layerPreview)
 
-        status.text = "Подготовка…"
+        status.text = getString(R.string.preparing)
         return ScrollView(this).apply { addView(root) }
     }
 
-    private fun launchPicker(type: String, requestCode: Int, title: String) {
+    private fun restoreLastProfile() {
+        val last = prefs.getString("last_profile", null) ?: return
+        val index = profiles.indexOfFirst {
+            (it.file?.absolutePath ?: ProfileManager.DEFAULT_NAME) == last
+        }
+        if (index >= 0) profileSpinner.setSelection(index)
+    }
+
+    private fun saveLastProfile(profile: CuraProfile) {
+        val id = profile.file?.absolutePath ?: ProfileManager.DEFAULT_NAME
+        prefs.edit().putString("last_profile", id).apply()
+    }
+
+    private fun launchPicker(type: String, requestCode: Int, chooser: String) {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply { this.type = type }
-        startActivityForResult(Intent.createChooser(intent, title), requestCode)
+        startActivityForResult(Intent.createChooser(intent, chooser), requestCode)
     }
 
     private fun title(text: String, size: Float = 20f): TextView = TextView(this).apply {
@@ -326,10 +441,7 @@ class MainActivity : Activity() {
     }
 
     private fun numberField(parent: LinearLayout, label: String, value: String): EditText {
-        parent.addView(TextView(this).apply {
-            text = label
-            textSize = 14f
-        })
+        parent.addView(TextView(this).apply { text = label; textSize = 14f })
         val field = EditText(this).apply {
             setText(value)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
@@ -339,15 +451,23 @@ class MainActivity : Activity() {
         return field
     }
 
+    private fun textField(parent: LinearLayout, label: String, value: String): EditText {
+        parent.addView(TextView(this).apply { text = label; textSize = 14f })
+        val field = EditText(this).apply { setText(value) }
+        parent.addView(field)
+        return field
+    }
+
     private fun applyProfile(profile: CuraProfile) {
         activeProfile = profile
         for ((key, value) in profile.settings) {
             settingsFields[key]?.setText(value)
+            expertFields[key]?.setText(value)
         }
         profileHint.text = if (profile.file == null) {
-            "Встроенные параметры"
+            getString(R.string.profile_builtin_hint)
         } else {
-            "Файл: ${profile.file.name} · параметров: ${profile.settings.size}"
+            getString(R.string.profile_file_hint, profile.file.name, profile.settings.size)
         }
     }
 
@@ -361,11 +481,11 @@ class MainActivity : Activity() {
     private fun startSlice() {
         val stl = modelFile
         if (stl == null) {
-            toast("Сначала выберите STL-модель")
+            toast(getString(R.string.need_model))
             return
         }
-        val settingsMap = collectSettingsMap()
-        val problem = validateSettings(settingsMap)
+        val map = collectSettingsMap()
+        val problem = validateSettings(map)
         if (problem != null) {
             status.text = problem
             toast(problem)
@@ -374,24 +494,44 @@ class MainActivity : Activity() {
 
         sliceButton.isEnabled = false
         setSettingsEnabled(false)
-        status.text = "Слайсинг… это может занять несколько минут"
+        progressBar.progress = 0
+        lastStage = "start"
+        stageText.text = getString(R.string.progress_stage, lastStage, 0)
+        status.text = getString(R.string.slicing)
+
+        CuraNative.progressListener = { progress ->
+            runOnUiThread {
+                val percent = (progress * 100).toInt().coerceIn(0, 100)
+                progressBar.progress = percent
+                stageText.text = getString(R.string.progress_stage, lastStage, percent)
+            }
+        }
+        CuraNative.stageListener = { stage ->
+            runOnUiThread {
+                lastStage = stage
+                stageText.text = getString(R.string.progress_stage, lastStage, progressBar.progress)
+            }
+        }
 
         val out = File(filesDir, "output.gcode")
         val definitions = File(filesDir, "definitions/fdmprinter.def.json").absolutePath
         val extruder = File(filesDir, "definitions/fdmextruder.def.json").absolutePath
-        val settings = settingsMap.map { "${it.key}=${it.value}" }.toTypedArray()
+        val settings = map.map { "${it.key}=${it.value}" }.toTypedArray()
 
         Thread {
             val ok = try {
                 CuraNative.slice(stl.absolutePath, definitions, extruder, out.absolutePath, settings)
             } catch (e: Throwable) {
-                runOnUiThread { status.text = "Ошибка: ${e.message}" }
+                runOnUiThread { status.text = getString(R.string.slice_error, e.message ?: "") }
                 false
             }
             runOnUiThread {
+                CuraNative.progressListener = null
+                CuraNative.stageListener = null
                 sliceButton.isEnabled = true
                 setSettingsEnabled(true)
                 if (ok && out.exists() && out.length() > 0) {
+                    progressBar.progress = 100
                     gcodeFile = out
                     layerPreview.loadGcode(out)
                     val indices = layerPreview.layerIndices
@@ -400,46 +540,52 @@ class MainActivity : Activity() {
                     val layers = if (indices.isEmpty()) 0 else indices.maxOrNull()!! + 1
                     val seconds = out.useLines { lines ->
                         lines.firstOrNull { it.startsWith(";TIME:") }
-                            ?.removePrefix(";TIME:")
-                            ?.trim()
-                            ?.toLongOrNull()
+                            ?.removePrefix(";TIME:")?.trim()?.toLongOrNull()
                     } ?: 0L
-                    val time = if (seconds > 0) ", время ~${seconds / 60} мин" else ""
-                    stats.text = "Готово: ${out.length() / 1024} КБ G-code, слоёв: $layers$time"
-                    status.text = "Слайсинг завершён"
+                    val time = if (seconds > 0) getString(R.string.time_suffix, seconds / 60) else ""
+                    stats.text = getString(R.string.slice_done, out.length() / 1024, layers, time)
+                    status.text = ""
                     if (autoPrint) sendToPrinter()
                 } else {
-                    status.text = "Слайсинг не удался — подробности в logcat"
+                    status.text = getString(R.string.slice_failed)
                 }
             }
         }.start()
     }
 
     private fun setSettingsEnabled(enabled: Boolean) {
-        settingsFields.values.forEach { it.isEnabled = enabled }
+        (settingsFields.values + expertFields.values).forEach { it.isEnabled = enabled }
     }
 
-    /** Native CuraEngine calls assert()/exit() for invalid values, which kills the app. */
     private fun validateSettings(settings: Map<String, String>): String? {
-        fun number(key: String): Float? = settings[key]?.toFloatOrNull()
+        fun number(key: String) = settings[key]?.toFloatOrNull()
         fun check(key: String, min: Float, max: Float, label: String): String? {
             val value = number(key)
             return when {
-                value == null -> "$label: введите число"
-                value < min || value > max -> "$label: допустимо $min–$max"
+                value == null -> getString(R.string.val_number, label)
+                value < min || value > max -> getString(R.string.val_range, label, "$min", "$max")
                 else -> null
             }
         }
-        return check("layer_height", 0.01f, 1.0f, "Высота слоя, мм")
-            ?: check("infill_sparse_density", 0f, 100f, "Заполнение, %")
-            ?: check("wall_line_count", 1f, 10f, "Количество стенок")
-            ?: check("material_print_temperature", 150f, 350f, "Температура сопла, °C")
-            ?: check("material_bed_temperature", 0f, 120f, "Температура стола, °C")
-            ?: check("speed_print", 1f, 300f, "Скорость печати, мм/с")
-    }
+        val basic = check("layer_height", 0.01f, 1.0f, getString(R.string.layer_height))
+            ?: check("infill_sparse_density", 0f, 100f, getString(R.string.infill))
+            ?: check("wall_line_count", 1f, 10f, getString(R.string.walls))
+            ?: check("material_print_temperature", 150f, 350f, getString(R.string.nozzle_temp))
+            ?: check("material_bed_temperature", 0f, 120f, getString(R.string.bed_temp))
+            ?: check("speed_print", 1f, 300f, getString(R.string.speed))
+        if (basic != null) return basic
 
-    private fun collectSettings(): Array<String> =
-        collectSettingsMap().map { "${it.key}=${it.value}" }.toTypedArray()
+        for (field in expertDefinitions) {
+            if (!field.numeric) continue
+            val value = settings[field.key] ?: continue
+            val parsed = value.toFloatOrNull()
+                ?: return getString(R.string.val_number, getString(field.labelRes))
+            if (parsed <= 0f) {
+                return getString(R.string.val_range, getString(field.labelRes), "0.01", "1000")
+            }
+        }
+        return null
+    }
 
     private fun collectSettingsMap(): LinkedHashMap<String, String> {
         val result = LinkedHashMap<String, String>()
@@ -451,8 +597,8 @@ class MainActivity : Activity() {
         result["layer_height"] = "$layerHeight"
         result["resolution"] = "$lineWidth"
         result["infill_sparse_density"] = "$density"
-        // 0% infill means "no infill lines": a huge distance, not zero.
-        result["infill_line_distance"] = if (density > 0f) "${lineWidth * 100f / density}" else "999999"
+        result["infill_line_distance"] =
+            if (density > 0f) "${lineWidth * 100f / density}" else "999999"
         for (key in listOf(
             "wall_line_count", "material_print_temperature",
             "material_bed_temperature", "speed_print"
@@ -460,7 +606,10 @@ class MainActivity : Activity() {
             val value = field(key)
             if (value.isNotEmpty()) result[key] = value
         }
-        // Settings from an imported profile override the built-in values.
+        for ((key, edit) in expertFields) {
+            val value = edit.text?.toString()?.trim().orEmpty()
+            if (value.isNotEmpty()) result[key] = value
+        }
         result.putAll(activeProfile.settings)
         return result
     }
@@ -481,29 +630,24 @@ class MainActivity : Activity() {
     private fun saveGcode() {
         val file = gcodeFile
         if (file == null) {
-            toast("Сначала выполните слайсинг")
+            toast(getString(R.string.need_slice))
             return
         }
         try {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, "cura-mobile.gcode")
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                }
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Не удалось создать файл")
-            contentResolver.openOutputStream(uri).use { output ->
-                file.inputStream().use { it.copyTo(output!!) }
-            }
-            toast("G-code сохранён в Загрузки")
+            saveBytesToDownloads(
+                "cura-mobile.gcode", "text/plain", file.readBytes()
+            )
+            toast(getString(R.string.gcode_saved))
         } catch (e: Exception) {
-            toast("Ошибка сохранения: ${e.message}")
+            toast(getString(R.string.save_error, e.message ?: ""))
         }
     }
 
     private fun saveTextToDownloads(name: String, mime: String, text: String) {
+        saveBytesToDownloads(name, mime, text.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun saveBytesToDownloads(name: String, mime: String, bytes: ByteArray) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -512,30 +656,27 @@ class MainActivity : Activity() {
             }
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Не удалось создать файл")
-        contentResolver.openOutputStream(uri).use { output ->
-            output!!.write(text.toByteArray(Charsets.UTF_8))
-        }
+            ?: throw IllegalStateException("No output")
+        contentResolver.openOutputStream(uri).use { it!!.write(bytes) }
     }
 
     private fun withPrinterClient(action: (PrinterClient) -> PrinterResult) {
         val url = printerUrl.text.toString().trim()
         if (url.isBlank()) {
-            toast("Укажите адрес принтера")
+            toast(getString(R.string.need_url))
             return
         }
         val client = PrinterClient(
-            url,
-            printerKey.text.toString().trim(),
+            url, printerKey.text.toString().trim(),
             if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
             else PrinterType.KLIPPER
         )
-        printerStatus.text = "Запрос к принтеру…"
+        printerStatus.text = getString(R.string.querying)
         Thread {
             val result = try {
                 action(client)
             } catch (e: Exception) {
-                PrinterResult(false, e.message ?: "Ошибка")
+                PrinterResult(false, e.message ?: "Error")
             }
             runOnUiThread { printerStatus.text = result.message }
         }.start()
@@ -544,23 +685,22 @@ class MainActivity : Activity() {
     private fun sendToPrinter() {
         val file = gcodeFile
         if (file == null) {
-            toast("Сначала выполните слайсинг")
+            toast(getString(R.string.need_slice))
             return
         }
         val url = printerUrl.text.toString().trim()
         if (url.isBlank()) {
-            toast("Укажите адрес принтера")
+            toast(getString(R.string.need_url))
             return
         }
         val client = PrinterClient(
-            url,
-            printerKey.text.toString().trim(),
+            url, printerKey.text.toString().trim(),
             if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
             else PrinterType.KLIPPER
         )
         val name = remoteName.text.toString().trim().ifEmpty { "cura-mobile.gcode" }
         val start = startPrintCheck.isChecked
-        printerStatus.text = "Отправка G-code…"
+        printerStatus.text = getString(R.string.uploading)
         Thread {
             val result = client.uploadAndPrint(file, name, start)
             runOnUiThread { printerStatus.text = result.message }

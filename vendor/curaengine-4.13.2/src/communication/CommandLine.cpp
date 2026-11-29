@@ -22,6 +22,10 @@
 #include "../utils/FMatrix4x3.h" //For the mesh_rotation_matrix setting.
 #include "../utils/logoutput.h"
 
+// Android JNI hooks (implemented in app/src/main/cpp/jni_bridge.cpp).
+extern "C" void cura_android_progress(float progress);
+extern "C" void cura_android_stage(const char* name);
+
 namespace cura
 {
 
@@ -74,6 +78,7 @@ void CommandLine::sendPrintTimeMaterialEstimates() const
 
 void CommandLine::sendProgress(const float& progress) const
 {
+    cura_android_progress(progress);
     const unsigned int rounded_amount = 100 * progress;
     if (last_shown_progress == rounded_amount) //No need to send another tiny update step.
     {

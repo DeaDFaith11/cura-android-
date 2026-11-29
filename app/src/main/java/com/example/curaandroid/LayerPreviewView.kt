@@ -89,7 +89,7 @@ class LayerPreviewView(context: Context) : View(context) {
         super.onDraw(canvas)
         val segments = layers[currentLayer]
         if (segments.isNullOrEmpty()) {
-            canvas.drawText("Нет данных слоя", width / 2f, height / 2f, hintPaint)
+            canvas.drawText(context.getString(R.string.no_layer_data), width / 2f, height / 2f, hintPaint)
             return
         }
         var minX = Float.MAX_VALUE

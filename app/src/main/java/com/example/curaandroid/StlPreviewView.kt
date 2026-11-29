@@ -13,6 +13,9 @@ import kotlin.math.min
 import kotlin.math.sin
 
 class StlPreviewView(context: Context) : View(context) {
+    /** When false, touches pass through to the scroll view instead of rotating the model. */
+    var rotationEnabled = false
+
     private var mesh: MeshPreview? = null
     private var yaw = 0.7f
     private var pitch = -0.45f
@@ -37,6 +40,8 @@ class StlPreviewView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!rotationEnabled) return false
+        parent?.requestDisallowInterceptTouchEvent(true)
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
@@ -52,14 +57,14 @@ class StlPreviewView(context: Context) : View(context) {
                 return true
             }
         }
-        return super.onTouchEvent(event)
+        return true
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val model = mesh
         if (model == null) {
-            canvas.drawText("Модель не загружена", width / 2f, height / 2f, hintPaint)
+            canvas.drawText(context.getString(R.string.model_not_loaded), width / 2f, height / 2f, hintPaint)
             return
         }
 

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cura Mobile</string>
+    <string name="title">Cura Mobile — слайсер на CuraEngine</string>
+    <string name="select_model">Выбрать STL-модель</string>
+    <string name="pick_stl">Выбрать STL</string>
+    <string name="model_none">Модель: не выбрана</string>
+    <string name="model_loaded">Модель: %1$s</string>
+    <string name="model_not_loaded">Модель не загружена</string>
+    <string name="error_read_model">Ошибка чтения модели: %1$s</string>
+
+    <string name="profile_title">Профиль печати</string>
+    <string name="profile_default">По умолчанию (Cura Mobile)</string>
+    <string name="profile_builtin_hint">Встроенные параметры</string>
+    <string name="profile_file_hint">Файл: %1$s · параметров: %2$d</string>
+    <string name="import_profile">Импорт профиля с ПК (JSON / .curaprofile)</string>
+    <string name="export_profile">Экспорт текущего профиля в Загрузки</string>
+    <string name="pick_profile">Выбрать профиль</string>
+    <string name="profile_imported">Профиль импортирован: %1$s (%2$d параметров)</string>
+    <string name="profile_import_error">Ошибка импорта профиля: %1$s</string>
+    <string name="profile_saved">Профиль сохранён в Загрузки</string>
+    <string name="profile_export_error">Ошибка экспорта: %1$s</string>
+
+    <string name="settings_title">Параметры печати</string>
+    <string name="layer_height">Высота слоя, мм</string>
+    <string name="infill">Заполнение, %</string>
+    <string name="walls">Количество стенок</string>
+    <string name="nozzle_temp">Температура сопла, °C</string>
+    <string name="bed_temp">Температура стола, °C</string>
+    <string name="speed">Скорость печати, мм/с</string>
+
+    <string name="expert_mode">Режим эксперта</string>
+    <string name="expert_initial_layer">Высота первого слоя, мм</string>
+    <string name="expert_wall_width">Ширина стенки, мм</string>
+    <string name="expert_top_layers">Верхние слои</string>
+    <string name="expert_bottom_layers">Нижние слои</string>
+    <string name="expert_top_thickness">Толщина сверху, мм</string>
+    <string name="expert_bottom_thickness">Толщина снизу, мм</string>
+    <string name="expert_infill_pattern">Узор заполнения (lines/grid/gyroid...)</string>
+    <string name="expert_support">Поддержки (true/false)</string>
+    <string name="expert_support_type">Тип поддержки (everywhere/buildplate)</string>
+    <string name="expert_adhesion">Адгезия (none/skirt/brim/raft)</string>
+    <string name="expert_retraction">Ретракция (true/false)</string>
+    <string name="expert_retraction_distance">Расстояние ретракции, мм</string>
+    <string name="expert_speed_travel">Скорость перемещения, мм/с</string>
+    <string name="expert_speed_wall">Скорость стенок, мм/с</string>
+    <string name="expert_fan">Вентилятор (true/false)</string>
+    <string name="expert_flow">Поток материала, %</string>
+    <string name="expert_nozzle_size">Диаметр сопла, мм</string>
+    <string name="expert_filament">Диаметр прутка, мм</string>
+    <string name="expert_machine_width">Ширина стола, мм</string>
+    <string name="expert_machine_depth">Глубина стола, мм</string>
+    <string name="expert_machine_height">Высота печати, мм</string>
+
+    <string name="slice">Слайсить</string>
+    <string name="slicing">Слайсинг… это может занять несколько минут</string>
+    <string name="engine">Ядро: %1$s\nВыберите STL-файл и нажмите «Слайсить».</string>
+    <string name="preparing">Подготовка…</string>
+    <string name="slice_done">Готово: %1$d КБ G-code, слоёв: %2$d%3$s</string>
+    <string name="time_suffix">, время ~%1$d мин</string>
+    <string name="slice_failed">Слайсинг не удался — подробности в logcat</string>
+    <string name="slice_error">Ошибка: %1$s</string>
+    <string name="progress_stage">Этап: %1$s (%2$d%%)</string>
+    <string name="save_gcode">Сохранить G-code в «Загрузки»</string>
+    <string name="gcode_saved">G-code сохранён в Загрузки</string>
+    <string name="save_error">Ошибка сохранения: %1$s</string>
+
+    <string name="printer_title">Подключение к принтеру</string>
+    <string name="printer_url_hint">http://192.168.1.50</string>
+    <string name="api_key_hint">API ключ (необязательно)</string>
+    <string name="remote_name">cura-mobile.gcode</string>
+    <string name="start_print">Начать печать сразу после загрузки</string>
+    <string name="check_connection">Проверить соединение</string>
+    <string name="send_gcode">Отправить G-code на принтер</string>
+    <string name="printer_status">Статус печати</string>
+    <string name="querying">Запрос к принтеру…</string>
+    <string name="uploading">Отправка G-code…</string>
+
+    <string name="layer_preview">Превью слоя</string>
+    <string name="no_layer_data">Нет данных слоя</string>
+    <string name="rotate_model">Поворот модели</string>
+    <string name="language">RU / EN</string>
+
+    <string name="need_model">Сначала выберите STL-модель</string>
+    <string name="need_slice">Сначала выполните слайсинг</string>
+    <string name="need_url">Укажите адрес принтера</string>
+    <string name="val_number">%1$s: введите число</string>
+    <string name="val_range">%1$s: допустимо %2$s–%3$s</string>
+    <string name="engine_version">CuraEngine 4.13.2 (Android build)</string>
+</resources>

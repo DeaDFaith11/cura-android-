@@ -5,10 +5,25 @@ object CuraNative {
         System.loadLibrary("cura-android")
     }
 
+    /** Called from CuraEngine on the slicing thread. */
+    var progressListener: ((Float) -> Unit)? = null
+    var stageListener: ((String) -> Unit)? = null
+
+    @JvmStatic
+    fun onProgress(progress: Float) {
+        progressListener?.invoke(progress)
+    }
+
+    @JvmStatic
+    fun onStage(stage: String) {
+        stageListener?.invoke(stage)
+    }
+
     /**
      * Runs CuraEngine in-process with command-line style arguments.
      * [settings] entries have the form "key=value".
      */
+    @JvmStatic
     external fun slice(
         stlPath: String,
         definitionsPath: String,
@@ -17,5 +32,6 @@ object CuraNative {
         settings: Array<String>
     ): Boolean
 
+    @JvmStatic
     external fun engineVersion(): String
 }

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cura Mobile</string>
+    <string name="title">Cura Mobile — CuraEngine slicer</string>
+    <string name="select_model">Select STL model</string>
+    <string name="pick_stl">Select STL</string>
+    <string name="model_none">Model: none</string>
+    <string name="model_loaded">Model: %1$s</string>
+    <string name="model_not_loaded">No model loaded</string>
+    <string name="error_read_model">Failed to read model: %1$s</string>
+
+    <string name="profile_title">Print profile</string>
+    <string name="profile_default">Default (Cura Mobile)</string>
+    <string name="profile_builtin_hint">Built-in settings</string>
+    <string name="profile_file_hint">File: %1$s · %2$d settings</string>
+    <string name="import_profile">Import profile from PC (JSON / .curaprofile)</string>
+    <string name="export_profile">Export current profile to Downloads</string>
+    <string name="pick_profile">Select profile</string>
+    <string name="profile_imported">Profile imported: %1$s (%2$d settings)</string>
+    <string name="profile_import_error">Profile import failed: %1$s</string>
+    <string name="profile_saved">Profile saved to Downloads</string>
+    <string name="profile_export_error">Export failed: %1$s</string>
+
+    <string name="settings_title">Print settings</string>
+    <string name="layer_height">Layer height, mm</string>
+    <string name="infill">Infill, %</string>
+    <string name="walls">Wall count</string>
+    <string name="nozzle_temp">Nozzle temperature, °C</string>
+    <string name="bed_temp">Bed temperature, °C</string>
+    <string name="speed">Print speed, mm/s</string>
+
+    <string name="expert_mode">Expert mode</string>
+    <string name="expert_initial_layer">Initial layer height, mm</string>
+    <string name="expert_wall_width">Wall line width, mm</string>
+    <string name="expert_top_layers">Top layers</string>
+    <string name="expert_bottom_layers">Bottom layers</string>
+    <string name="expert_top_thickness">Top thickness, mm</string>
+    <string name="expert_bottom_thickness">Bottom thickness, mm</string>
+    <string name="expert_infill_pattern">Infill pattern (lines/grid/gyroid...)</string>
+    <string name="expert_support">Support (true/false)</string>
+    <string name="expert_support_type">Support type (everywhere/buildplate)</string>
+    <string name="expert_adhesion">Adhesion (none/skirt/brim/raft)</string>
+    <string name="expert_retraction">Retraction (true/false)</string>
+    <string name="expert_retraction_distance">Retraction distance, mm</string>
+    <string name="expert_speed_travel">Travel speed, mm/s</string>
+    <string name="expert_speed_wall">Wall speed, mm/s</string>
+    <string name="expert_fan">Cooling fan (true/false)</string>
+    <string name="expert_flow">Material flow, %</string>
+    <string name="expert_nozzle_size">Nozzle size, mm</string>
+    <string name="expert_filament">Filament diameter, mm</string>
+    <string name="expert_machine_width">Build width, mm</string>
+    <string name="expert_machine_depth">Build depth, mm</string>
+    <string name="expert_machine_height">Build height, mm</string>
+
+    <string name="slice">Slice</string>
+    <string name="slicing">Slicing… this may take a few minutes</string>
+    <string name="engine">Engine: %1$s\nSelect an STL file and tap Slice.</string>
+    <string name="preparing">Preparing…</string>
+    <string name="slice_done">Done: %1$d KB G-code, layers: %2$d%3$s</string>
+    <string name="time_suffix">, time ~%1$d min</string>
+    <string name="slice_failed">Slicing failed — see logcat for details</string>
+    <string name="slice_error">Error: %1$s</string>
+    <string name="progress_stage">Stage: %1$s (%2$d%%)</string>
+    <string name="save_gcode">Save G-code to Downloads</string>
+    <string name="gcode_saved">G-code saved to Downloads</string>
+    <string name="save_error">Save failed: %1$s</string>
+
+    <string name="printer_title">Printer connection</string>
+    <string name="printer_url_hint">http://192.168.1.50</string>
+    <string name="api_key_hint">API key (optional)</string>
+    <string name="remote_name">cura-mobile.gcode</string>
+    <string name="start_print">Start printing right after upload</string>
+    <string name="check_connection">Check connection</string>
+    <string name="send_gcode">Send G-code to printer</string>
+    <string name="printer_status">Print status</string>
+    <string name="querying">Querying printer…</string>
+    <string name="uploading">Uploading G-code…</string>
+
+    <string name="layer_preview">Layer preview</string>
+    <string name="no_layer_data">No layer data</string>
+    <string name="rotate_model">Rotate model</string>
+    <string name="language">RU / EN</string>
+
+    <string name="need_model">Select an STL model first</string>
+    <string name="need_slice">Slice a model first</string>
+    <string name="need_url">Enter the printer address</string>
+    <string name="val_number">%1$s: enter a number</string>
+    <string name="val_range">%1$s: allowed %2$s–%3$s</string>
+    <string name="engine_version">CuraEngine 4.13.2 (Android build)</string>
+</resources>

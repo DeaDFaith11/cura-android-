@@ -9,9 +9,12 @@
 #include "../utils/gettime.h"
 #include "../utils/logoutput.h"
 
+// Android JNI hook for the current slicing stage.
+extern "C" void cura_android_stage(const char* name);
+
 namespace cura {
-    
-double Progress::times [] = 
+
+double Progress::times [] =
 { 
     0.0,    // START   = 0, 
     5.269,  // SLICING = 1, 
@@ -64,6 +67,7 @@ void Progress::messageProgress(Progress::Stage stage, int progress_in_stage, int
 
 void Progress::messageProgressStage(Progress::Stage stage, TimeKeeper* time_keeper)
 {
+    cura_android_stage(names[(int)stage].c_str());
     if (time_keeper)
     {
         if ((int)stage > 0)
