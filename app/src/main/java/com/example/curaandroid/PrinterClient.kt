@@ -57,12 +57,13 @@ class PrinterClient(
                 PrinterResult(true, message)
             }
             PrinterType.KLIPPER -> {
-                val (body, contentType) = multipart(file, remoteName, mapOf("root" to "gcode"))
+                val (body, contentType) = multipart(file, remoteName, mapOf("root" to "gcodes"))
                 val upload = request("POST", "/server/files/upload", contentType, body)
                 ensure(upload)
-                val result = JSONObject(upload.body).optJSONObject("result") ?: JSONObject()
-                val uploadedName = result.optString("filename", "").ifBlank {
-                    result.optJSONObject("item")?.optString("path", "") ?: ""
+                val json = JSONObject(upload.body)
+                val item = json.optJSONObject("item")
+                val uploadedName = json.optString("filename", "").ifBlank {
+                    item?.optString("path", "") ?: ""
                 }.ifBlank { remoteName }
                 var message = "Загружено в Klipper: $uploadedName"
                 if (startPrint) {
@@ -114,7 +115,14 @@ class PrinterClient(
 
     private fun ensure(response: Response) {
         if (response.code !in 200..299) {
-            throw IllegalStateException("HTTP ${response.code}: ${response.body.take(160)}")
+            val message = try {
+                JSONObject(response.body).optJSONObject("error")?.optString("message")
+            } catch (_: Exception) {
+                null
+            }
+            throw IllegalStateException(
+                "HTTP ${response.code}: ${message ?: response.body.take(240)}"
+            )
         }
     }
 

@@ -96,7 +96,7 @@ adb shell am start -n com.example.curaandroid/.MainActivity `
 | Режим | Проверка | Загрузка | Запуск | Статус |
 |---|---|---|---|---|
 | OctoPrint | `GET /api/version` | `POST /api/files/local` (multipart, `select=true`) | `POST /api/printer/command` `{"command":"start"}` | `GET /api/job` |
-| Klipper / Moonraker | `GET /server/info` | `POST /server/files/upload` (`root=gcode`) | `POST /printer/print/start` `{"filename":...}` | `GET /printer/objects/query?print_stats&virtual_sdcard` |
+| Klipper / Moonraker | `GET /server/info` | `POST /server/files/upload` (`root=gcodes`) | `POST /printer/print/start` `{"filename":...}` | `GET /printer/objects/query?print_stats&virtual_sdcard` |
 
 Заголовок `X-Api-Key` отправляется, если поле ключа заполнено. В манифесте включён
 `usesCleartextTraffic`, поэтому работают обычные `http://` адреса в локальной сети.
