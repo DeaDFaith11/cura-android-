@@ -33,7 +33,13 @@ import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 
-data class ExpertField(val key: String, val labelRes: Int, val default: String, val numeric: Boolean)
+data class ExpertField(
+    val key: String,
+    val labelRes: Int,
+    val default: String,
+    val numeric: Boolean,
+    val options: List<String>? = null
+)
 
 class MainActivity : Activity() {
 
@@ -60,6 +66,7 @@ class MainActivity : Activity() {
     private var suppressProfileListener = false
     private val settingsFields = LinkedHashMap<String, EditText>()
     private val expertFields = LinkedHashMap<String, EditText>()
+    private val expertSpinners = LinkedHashMap<String, Spinner>()
 
     private lateinit var printerTypeSpinner: Spinner
     private lateinit var printerUrl: EditText
@@ -80,15 +87,21 @@ class MainActivity : Activity() {
         ExpertField("bottom_layers", R.string.expert_bottom_layers, "3", true),
         ExpertField("top_thickness", R.string.expert_top_thickness, "0.8", true),
         ExpertField("bottom_thickness", R.string.expert_bottom_thickness, "0.8", true),
-        ExpertField("infill_pattern", R.string.expert_infill_pattern, "grid", false),
-        ExpertField("support_enable", R.string.expert_support, "false", false),
-        ExpertField("support_type", R.string.expert_support_type, "everywhere", false),
-        ExpertField("adhesion_type", R.string.expert_adhesion, "skirt", false),
-        ExpertField("retraction_enable", R.string.expert_retraction, "true", false),
+        ExpertField("infill_pattern", R.string.expert_infill_pattern, "grid", false,
+            listOf("lines", "grid", "triangles", "gyroid", "zigzag", "concentric")),
+        ExpertField("support_enable", R.string.expert_support, "false", false,
+            listOf("false", "true")),
+        ExpertField("support_type", R.string.expert_support_type, "everywhere", false,
+            listOf("everywhere", "buildplate", "none")),
+        ExpertField("adhesion_type", R.string.expert_adhesion, "skirt", false,
+            listOf("none", "skirt", "brim", "raft")),
+        ExpertField("retraction_enable", R.string.expert_retraction, "true", false,
+            listOf("true", "false")),
         ExpertField("retraction_distance", R.string.expert_retraction_distance, "5", true),
         ExpertField("speed_travel", R.string.expert_speed_travel, "120", true),
         ExpertField("speed_wall", R.string.expert_speed_wall, "40", true),
-        ExpertField("cool_fan_enabled", R.string.expert_fan, "true", false),
+        ExpertField("cool_fan_enabled", R.string.expert_fan, "true", false,
+            listOf("true", "false")),
         ExpertField("material_flow", R.string.expert_flow, "100", true),
         ExpertField("nozzle_size", R.string.expert_nozzle_size, "0.4", true),
         ExpertField("material_diameter", R.string.expert_filament, "1.75", true),
@@ -372,9 +385,28 @@ class MainActivity : Activity() {
         expertDefinitions.forEach { field ->
             val label = getString(field.labelRes)
             val value = pref("exp.${field.key}", field.default)
-            val edit = if (field.numeric) numberField(expertPanel, label, value)
-            else textField(expertPanel, label, value)
-            expertFields[field.key] = edit
+            if (field.options != null) {
+                expertPanel.addView(TextView(this).apply { text = label; textSize = 14f })
+                val spinner = Spinner(this).apply {
+                    adapter = ArrayAdapter(
+                        this@MainActivity,
+                        android.R.layout.simple_spinner_item,
+                        field.options
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    val saved = field.options.indexOf(value)
+                    if (saved >= 0) setSelection(saved)
+                }
+                spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = saveUiState()
+                    override fun onNothingSelected(p: AdapterView<*>?) {}
+                }
+                expertPanel.addView(spinner)
+                expertSpinners[field.key] = spinner
+            } else {
+                val edit = if (field.numeric) numberField(expertPanel, label, value)
+                else textField(expertPanel, label, value)
+                expertFields[field.key] = edit
+            }
         }
         root.addView(expertPanel)
         val expertVisible = prefs.getBoolean("expert", false)
@@ -530,6 +562,9 @@ class MainActivity : Activity() {
         expertFields.forEach { (key, field) ->
             editor.putString("exp.$key", field.text?.toString().orEmpty())
         }
+        expertSpinners.forEach { (key, spinner) ->
+            editor.putString("exp.$key", spinner.selectedItem?.toString().orEmpty())
+        }
         if (::printerTypeSpinner.isInitialized) {
             editor.putInt("printer.type", printerTypeSpinner.selectedItemPosition)
         }
@@ -581,6 +616,12 @@ class MainActivity : Activity() {
         for ((key, value) in values) {
             settingsFields[key]?.setText(value)
             expertFields[key]?.setText(value)
+            expertSpinners[key]?.let { spinner ->
+                val index = (0 until spinner.adapter.count).firstOrNull {
+                    spinner.adapter.getItem(it).toString().equals(value, ignoreCase = true)
+                }
+                if (index != null) spinner.setSelection(index)
+            }
         }
         profileHint.text = if (profile.file == null) {
             getString(R.string.profile_builtin_hint)
@@ -679,7 +720,9 @@ class MainActivity : Activity() {
     }
 
     private fun setSettingsEnabled(enabled: Boolean) {
-        (settingsFields.values + expertFields.values).forEach { it.isEnabled = enabled }
+        settingsFields.values.forEach { it.isEnabled = enabled }
+        expertFields.values.forEach { it.isEnabled = enabled }
+        expertSpinners.values.forEach { it.isEnabled = enabled }
     }
 
     private fun validateSettings(settings: Map<String, String>): String? {
@@ -736,6 +779,10 @@ class MainActivity : Activity() {
         }
         for ((key, edit) in expertFields) {
             val value = edit.text?.toString()?.trim().orEmpty()
+            if (value.isNotEmpty()) result[key] = value
+        }
+        for ((key, spinner) in expertSpinners) {
+            val value = spinner.selectedItem?.toString()?.trim().orEmpty()
             if (value.isNotEmpty()) result[key] = value
         }
         return result

@@ -162,8 +162,8 @@ class GcodePreviewView(context: Context) : View(context) {
 
     private val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0.8f
-        alpha = 160
+        strokeWidth = 1.0f
+        alpha = 255
     }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
