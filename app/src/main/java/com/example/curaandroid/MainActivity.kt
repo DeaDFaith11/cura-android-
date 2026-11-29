@@ -364,13 +364,22 @@ class MainActivity : Activity() {
             toast("Сначала выберите STL-модель")
             return
         }
+        val settingsMap = collectSettingsMap()
+        val problem = validateSettings(settingsMap)
+        if (problem != null) {
+            status.text = problem
+            toast(problem)
+            return
+        }
+
         sliceButton.isEnabled = false
+        setSettingsEnabled(false)
         status.text = "Слайсинг… это может занять несколько минут"
 
         val out = File(filesDir, "output.gcode")
         val definitions = File(filesDir, "definitions/fdmprinter.def.json").absolutePath
         val extruder = File(filesDir, "definitions/fdmextruder.def.json").absolutePath
-        val settings = collectSettings()
+        val settings = settingsMap.map { "${it.key}=${it.value}" }.toTypedArray()
 
         Thread {
             val ok = try {
@@ -381,6 +390,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 sliceButton.isEnabled = true
+                setSettingsEnabled(true)
                 if (ok && out.exists() && out.length() > 0) {
                     gcodeFile = out
                     layerPreview.loadGcode(out)
@@ -405,6 +415,29 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun setSettingsEnabled(enabled: Boolean) {
+        settingsFields.values.forEach { it.isEnabled = enabled }
+    }
+
+    /** Native CuraEngine calls assert()/exit() for invalid values, which kills the app. */
+    private fun validateSettings(settings: Map<String, String>): String? {
+        fun number(key: String): Float? = settings[key]?.toFloatOrNull()
+        fun check(key: String, min: Float, max: Float, label: String): String? {
+            val value = number(key)
+            return when {
+                value == null -> "$label: введите число"
+                value < min || value > max -> "$label: допустимо $min–$max"
+                else -> null
+            }
+        }
+        return check("layer_height", 0.01f, 1.0f, "Высота слоя, мм")
+            ?: check("infill_sparse_density", 0f, 100f, "Заполнение, %")
+            ?: check("wall_line_count", 1f, 10f, "Количество стенок")
+            ?: check("material_print_temperature", 150f, 350f, "Температура сопла, °C")
+            ?: check("material_bed_temperature", 0f, 120f, "Температура стола, °C")
+            ?: check("speed_print", 1f, 300f, "Скорость печати, мм/с")
+    }
+
     private fun collectSettings(): Array<String> =
         collectSettingsMap().map { "${it.key}=${it.value}" }.toTypedArray()
 
@@ -418,7 +451,8 @@ class MainActivity : Activity() {
         result["layer_height"] = "$layerHeight"
         result["resolution"] = "$lineWidth"
         result["infill_sparse_density"] = "$density"
-        result["infill_line_distance"] = if (density > 0f) "${lineWidth * 100f / density}" else "0"
+        // 0% infill means "no infill lines": a huge distance, not zero.
+        result["infill_line_distance"] = if (density > 0f) "${lineWidth * 100f / density}" else "999999"
         for (key in listOf(
             "wall_line_count", "material_print_temperature",
             "material_bed_temperature", "speed_print"

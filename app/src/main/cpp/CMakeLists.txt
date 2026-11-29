@@ -31,6 +31,11 @@ target_compile_definitions(curaengine PUBLIC
         CURA_ENGINE_VERSION="4.13.2-android"
 )
 
+# Upstream debug builds keep assert() enabled. A bad setting can abort the whole
+# Android process from native code, which Java cannot catch. Validate inputs in
+# Kotlin and compile the engine with asserts disabled.
+target_compile_definitions(curaengine PRIVATE NDEBUG)
+
 find_library(ANDROID_LOG_LIB log)
 
 add_library(cura-android SHARED jni_bridge.cpp)
