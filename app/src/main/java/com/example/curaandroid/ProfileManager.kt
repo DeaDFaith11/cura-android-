@@ -35,10 +35,8 @@ object ProfileManager {
     fun load(directory: File): List<CuraProfile> {
         val profiles = mutableListOf(builtIn())
         directory.mkdirs()
-        directory.listFiles { file ->
-            file.isFile && (file.extension.equals("json", true) ||
-                    file.extension.equals("curaprofile", true))
-        }?.sortedBy { it.name }?.forEach { file ->
+        // Accept any regular file: .curaprofile exports often have no extension.
+        directory.listFiles { it.isFile }?.sortedBy { it.name }?.forEach { file ->
             try {
                 parse(file)?.let { profiles.add(it) }
             } catch (_: Exception) {
@@ -145,6 +143,19 @@ object ProfileManager {
         }
         source.copyTo(target, overwrite = true)
         return parse(target) ?: CuraProfile(target.nameWithoutExtension, emptyMap(), target)
+    }
+
+    /** Saves current settings as a new JSON profile inside the app's profile directory. */
+    fun save(directory: File, name: String, settings: Map<String, String>): CuraProfile {
+        directory.mkdirs()
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifEmpty { "profile" }
+        var target = File(directory, "$safe.json")
+        var counter = 1
+        while (target.exists()) {
+            target = File(directory, "${safe}_${counter++}.json")
+        }
+        target.writeText(exportJson(name, settings))
+        return parse(target) ?: CuraProfile(name, settings, target)
     }
 
     fun exportJson(name: String, settings: Map<String, String>): String {

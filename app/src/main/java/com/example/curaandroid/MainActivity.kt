@@ -1,6 +1,7 @@
 package com.example.curaandroid
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -31,7 +32,6 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Locale
 
 data class ExpertField(val key: String, val labelRes: Int, val default: String, val numeric: Boolean)
 
@@ -54,10 +54,10 @@ class MainActivity : Activity() {
     private lateinit var rotateButton: Button
     private lateinit var expertButton: Button
     private lateinit var expertPanel: LinearLayout
-    private lateinit var languageButton: Button
 
     private var profiles: MutableList<CuraProfile> = mutableListOf()
     private var activeProfile: CuraProfile = ProfileManager.builtIn()
+    private var suppressProfileListener = false
     private val settingsFields = LinkedHashMap<String, EditText>()
     private val expertFields = LinkedHashMap<String, EditText>()
 
@@ -105,12 +105,26 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("cura_mobile", Context.MODE_PRIVATE)
-        applyLanguage(currentLanguage())
         copyDefinitions()
         profiles = ProfileManager.load(File(filesDir, "profiles")).toMutableList()
         activeProfile = profiles.first()
         setContentView(buildUi())
         restoreLastProfile()
+
+        // Restore the last model/G-code so previews still work after a restart.
+        val cachedModel = File(filesDir, "model.stl")
+        if (cachedModel.exists() && cachedModel.length() > 0) {
+            modelFile = cachedModel
+            modelInfo.text = getString(R.string.model_loaded, cachedModel.name)
+            try {
+                modelPreview.setMesh(StlParser.parse(cachedModel))
+            } catch (_: Exception) {
+                // A broken cached mesh must not prevent startup.
+            }
+        }
+        val cachedGcode = File(filesDir, "output.gcode")
+        if (cachedGcode.exists() && cachedGcode.length() > 0) gcodeFile = cachedGcode
+
         status.text = getString(R.string.engine, safeEngineVersion())
 
         // Debug/test hooks used from adb; ignored during normal use.
@@ -126,17 +140,6 @@ class MainActivity : Activity() {
     override fun onPause() {
         saveUiState()
         super.onPause()
-    }
-
-    private fun currentLanguage(): String = prefs.getString("lang", "ru") ?: "ru"
-
-    @Suppress("DEPRECATION")
-    private fun applyLanguage(lang: String) {
-        val locale = Locale(lang)
-        Locale.setDefault(locale)
-        val config = resources.configuration
-        config.setLocale(locale)
-        resources.updateConfiguration(config, resources.displayMetrics)
     }
 
     private fun handleExtras(source: Intent) {
@@ -163,7 +166,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // Prevent stale adb extras from firing again after a language-triggered recreate.
+        // Prevent stale adb extras from firing again on a later intent delivery.
         source.replaceExtras(Bundle())
     }
 
@@ -206,13 +209,55 @@ class MainActivity : Activity() {
             }
             val profile = ProfileManager.store(File(filesDir, "profiles"), temporary, originalName)
             temporary.delete()
-            refreshProfiles()
-            val index = profiles.indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
-            profileSpinner.setSelection(index.coerceAtLeast(0))
-            saveLastProfile(profile)
+            val index = ProfileManager.load(File(filesDir, "profiles"))
+                .indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
+            refreshProfiles(index.coerceAtLeast(0))
             status.text = getString(
                 R.string.profile_imported, profile.name, profile.settings.size
             )
+        } catch (e: Exception) {
+            status.text = getString(R.string.profile_import_error, e.message ?: "")
+        }
+    }
+
+    private fun saveAsProfile() {
+        val input = EditText(this).apply { hint = getString(R.string.profile_name_hint) }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.save_profile))
+            .setView(input)
+            .setPositiveButton(getString(R.string.save)) { _, _ ->
+                val name = input.text?.toString()?.trim().orEmpty()
+                if (name.isEmpty()) {
+                    toast(getString(R.string.profile_name_hint))
+                    return@setPositiveButton
+                }
+                try {
+                    val profile = ProfileManager.save(
+                        File(filesDir, "profiles"), name, collectSettingsMap()
+                    )
+                    val index = ProfileManager.load(File(filesDir, "profiles"))
+                        .indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
+                    refreshProfiles(index.coerceAtLeast(0))
+                    status.text = getString(R.string.profile_saved_local, profile.name)
+                } catch (e: Exception) {
+                    status.text = getString(R.string.profile_import_error, e.message ?: "")
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
+    private fun deleteSelectedProfile() {
+        val profile = profiles.getOrNull(profileSpinner.selectedItemPosition)
+        if (profile == null || profile.file == null) {
+            toast(getString(R.string.cannot_delete_default))
+            return
+        }
+        val deleted = profile.name
+        try {
+            profile.file.delete()
+            refreshProfiles(0)
+            status.text = getString(R.string.profile_deleted, deleted)
         } catch (e: Exception) {
             status.text = getString(R.string.profile_import_error, e.message ?: "")
         }
@@ -230,14 +275,6 @@ class MainActivity : Activity() {
             setPadding(32, 32 + statusBarHeight, 32, 48)
         }
         root.addView(title(getString(R.string.title)))
-
-        languageButton = Button(this).apply { text = getString(R.string.language) }
-        languageButton.setOnClickListener {
-            prefs.edit().putString("lang", if (currentLanguage() == "ru") "en" else "ru").apply()
-            saveUiState()
-            recreate()
-        }
-        root.addView(languageButton)
 
         val pick = Button(this).apply { text = getString(R.string.select_model) }
         pick.setOnClickListener { launchPicker("*/*", REQUEST_PICK_MODEL, getString(R.string.pick_stl)) }
@@ -299,6 +336,14 @@ class MainActivity : Activity() {
         }
         root.addView(exportProfile)
 
+        val saveNew = Button(this).apply { text = getString(R.string.save_profile) }
+        saveNew.setOnClickListener { saveAsProfile() }
+        root.addView(saveNew)
+
+        val delete = Button(this).apply { text = getString(R.string.delete_profile) }
+        delete.setOnClickListener { deleteSelectedProfile() }
+        root.addView(delete)
+
         // ---- Basic settings ----
         root.addView(title(getString(R.string.settings_title), 17f))
         settingsFields["layer_height"] =
@@ -338,6 +383,7 @@ class MainActivity : Activity() {
 
         profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressProfileListener) return
                 if (position in profiles.indices) {
                     applyProfile(profiles[position])
                     saveLastProfile(profiles[position])
@@ -438,6 +484,10 @@ class MainActivity : Activity() {
         }
         root.addView(layerPreview)
 
+        val previewButton = Button(this).apply { text = getString(R.string.preview_gcode) }
+        previewButton.setOnClickListener { openGcodePreview() }
+        root.addView(previewButton)
+
         // Save every edit immediately: force-stop or a crash must not lose settings.
         (settingsFields.values + expertFields.values + listOf(printerUrl, printerKey, remoteName))
             .forEach { field ->
@@ -537,11 +587,17 @@ class MainActivity : Activity() {
         saveUiState()
     }
 
-    private fun refreshProfiles() {
+    private fun refreshProfiles(selectIndex: Int? = null) {
+        suppressProfileListener = true
         profiles = ProfileManager.load(File(filesDir, "profiles")).toMutableList()
         profileAdapter.clear()
         profileAdapter.addAll(profiles.map { it.name })
         profileAdapter.notifyDataSetChanged()
+        val index = (selectIndex ?: 0).coerceIn(0, profiles.lastIndex)
+        profileSpinner.setSelection(index)
+        suppressProfileListener = false
+        applyProfile(profiles[index])
+        saveLastProfile(profiles[index])
     }
 
     private fun startSlice() {
@@ -724,6 +780,18 @@ class MainActivity : Activity() {
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("No output")
         contentResolver.openOutputStream(uri).use { it!!.write(bytes) }
+    }
+
+    private fun openGcodePreview() {
+        val file = gcodeFile
+        if (file == null) {
+            toast(getString(R.string.need_slice))
+            return
+        }
+        val intent = Intent(this, GcodePreviewActivity::class.java)
+            .putExtra("path", file.absolutePath)
+            .putExtra("stl_path", modelFile?.absolutePath)
+        startActivity(intent)
     }
 
     private fun normalizeUrl(raw: String): String {

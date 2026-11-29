@@ -1,57 +1,63 @@
 # Cura Mobile (Android)
 
-Нативный Android-слайсер, который использует настоящее ядро **CuraEngine** через JNI.
-Это не перенос десктопного GUI Cura, а мобильное приложение поверх его слайсера.
+A native Android slicer powered by the real **CuraEngine** through JNI.
+This is not a port of the Cura desktop GUI — it is a mobile frontend around the
+same slicing engine.
 
-## Что работает в MVP
+## Features
 
-* выбор STL-файла через системный файловый менеджер;
-* 3D-превью модели (с вращением пальцем);
-* базовые параметры: высота слоя, заполнение, стенки, температуры, скорость;
-* слайсинг ядром CuraEngine в фоновом потоке;
-* статистика G-code (размер, число слоёв, примерное время из `;TIME:`);
-* 2D-превью выбранного слоя с ползунком;
-* сохранение G-code в `Загрузки` через MediaStore;
-* импорт профилей Cura с ПК: JSON и настоящие `.curaprofile` (ZIP с INI-секциями);
-  экспорт текущего профиля обратно в JSON;
-* все настройки (параметры печати, эксперт-поля, принтер, язык) сохраняются сразу
-  при изменении и переживают перезапуск и смену языка;
-* запоминание последнего использованного профиля между запусками;
-* поворот модели только после нажатия кнопки «Поворот модели» (иначе экран листается);
-* индикатор выполнения слайсинга (этап + процент) от самого CuraEngine;
-* режим эксперта с ~20 дополнительными параметрами слайсинга;
-* интерфейс на русском и английском, переключатель `RU / EN`;
-* подключение к **OctoPrint** и **Klipper (Moonraker)**: проверка связи, загрузка
-  G-code, запуск печати и запрос статуса.
+* Pick an STL file with the system file picker.
+* 3D model preview with rotation enabled by a dedicated button (so the page still scrolls normally).
+* Basic print settings: layer height, infill, walls, temperatures, speed.
+* Slicing in a background thread using CuraEngine.
+* G-code statistics (size, layer count, estimated time from `;TIME:`).
+* 2D layer preview with a slider.
+* Full-model G-code preview opened from the bottom button: the original STL mesh is
+  rendered with the same clean shading as the STL preview, and the support/skirt
+  toolpaths from the G-code are overlaid in red/gray. Rotation buttons, pinch zoom
+  and a reset-view button are provided.
+* Save G-code to Downloads via MediaStore.
+* Import Cura profiles from a PC: plain JSON and real `.curaprofile` files
+  (ZIP archives with INI sections, including multi-entry global + extruder stacks).
+* Save current settings as a new profile and delete imported profiles.
+* Remember the last used profile, all basic/expert fields, printer settings and
+  language choice across restarts. Changes are saved immediately.
+* Slicing progress (stage name + percent) reported by CuraEngine itself through JNI hooks.
+* Expert mode with about 20 additional slicing parameters.
+* UI in Russian and English — language follows the system locale
+  (`values/strings.xml` and `values-en/strings.xml`); there is no in-app switch.
+* Connect to **OctoPrint** and **Klipper (Moonraker)**: check connection, upload
+  G-code, start a print and query status. The printer URL is pre-filled with `http://`.
 
-## Почему CuraEngine 4.13.2, а не последняя версия
+## Why CuraEngine 4.13.2 instead of the latest version
 
-Актуальная CuraEngine (5.9 / 2026) собирается через Conan и тянет protobuf, gRPC,
-Arcus, TBB, scripta, cura-formulae-engine и др. Кросс-компиляция всего этого под
-Android NDK — отдельный большой проект. Версия **4.13.2** имеет минимальный набор
-зависимостей (RapidJSON, stb, bundled Clipper), при этом это то же самое ядро слайсинга
-и те же definition-файлы Cura 4.13.2 (`fdmprinter.def.json`, `fdmextruder.def.json`).
+Current CuraEngine (5.9 / 2026) is built with Conan and pulls in protobuf, gRPC,
+Arcus, TBB, scripta, cura-formulae-engine and others. Cross-compiling all of that
+for Android NDK is a separate large project. Version **4.13.2** has a minimal set of
+dependencies (RapidJSON, stb, bundled Clipper) while being the same slicing engine
+and using the same Cura 4.13.2 definition files
+(`fdmprinter.def.json`, `fdmextruder.def.json`).
 
-Переход на современную ветку — следующий этап (см. ниже).
+Migrating to a modern branch is a possible next step.
 
-## Структура
+## Structure
 
 ```
-app/src/main/cpp/         JNI-мост + CMake, собирающий CuraEngine в .so
-app/src/main/java/...     Kotlin UI, ProfileManager, PrinterClient, превью STL/слоёв
-app/src/main/assets/definitions/  definition-файлы Cura 4.13.2
-app/src/main/res/values*/strings.xml  локализация RU/EN
-vendor/curaengine-4.13.2/ исходники ядра (AGPLv3, с JNI-хуками прогресса в
-                          CommandLine.cpp и Progress.cpp)
-vendor/deps/rapidjson/    заголовки RapidJSON (MIT)
-vendor/deps/stb/          заголовки stb (public domain)
-tools/                    генератор исходников, тестовый STL, mock-сервер принтера
+app/src/main/cpp/         JNI bridge + CMake that builds CuraEngine into .so
+app/src/main/java/...     Kotlin UI, ProfileManager, PrinterClient, STL/layer/G-code previews
+app/src/main/assets/definitions/  Cura 4.13.2 definition files
+app/src/main/res/values*/strings.xml  RU/EN localization
+vendor/curaengine-4.13.2/ engine sources (AGPLv3, with JNI progress hooks in
+                          CommandLine.cpp and Progress.cpp)
+vendor/deps/rapidjson/    RapidJSON headers (MIT)
+vendor/deps/stb/          stb headers (public domain)
+tools/                    source list generator, test STL, mock printer server
 ```
 
-## Сборка
+## Building
 
-Нужны Android Studio, SDK Platform 36, CMake 3.22.1 и NDK 28 (устанавливаются
-автоматически через SDK Manager).
+Android Studio, SDK Platform 36, CMake 3.22.1 and NDK 28 are required (SDK Manager
+can install them automatically).
 
 ```powershell
 $env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'
@@ -61,14 +67,14 @@ $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 
-## Установка на планшет по Wi-Fi
+## Installing over Wi-Fi
 
 ```powershell
 adb connect 192.168.1.63:42117
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Для smoke-теста без GUI можно передать путь к STL:
+For a GUI-free smoke test you can pass an STL path:
 
 ```powershell
 adb shell run-as com.example.curaandroid mkdir -p files
@@ -78,9 +84,9 @@ adb shell am start -n com.example.curaandroid/.MainActivity `
   --es stl_path /data/user/0/com.example.curaandroid/files/cube.stl
 ```
 
-Сгенерировать тестовый куб: `python tools\make_test_stl.py cube.stl`.
+Generate the test cube with `python tools\make_test_stl.py cube.stl`.
 
-### Debug-экстра для adb
+### Debug intent extras
 
 ```powershell
 adb shell am start -n com.example.curaandroid/.MainActivity `
@@ -90,54 +96,60 @@ adb shell am start -n com.example.curaandroid/.MainActivity `
   --es api_key TESTKEY --ez auto_print true
 ```
 
-## Профили
+## Profiles
 
-Импортируется любой JSON в формате Cura: корневой объект `{"name": "...", "settings": {...}}`
-(или `overrides`), либо плоский объект со значениями настроек. Значения могут быть
-строками, числами, булевыми или объектами `{"value": ...}`. Если в профиле есть ключ
-`layer_height`, `infill_sparse_density` и т.п., он подставляется в поля UI; остальные
-параметры уходят в CuraEngine как `-s key=value` поверх встроенных значений.
+Any Cura-style JSON is accepted: a root object `{"name": "...", "settings": {...}}`
+(or `overrides`), or a flat object of setting values. Values may be strings, numbers,
+booleans or `{"value": ...}` objects. Keys such as `layer_height` or
+`infill_sparse_density` are applied to the UI fields; all other settings are passed
+to CuraEngine as `-s key=value` on top of the built-in values.
 
-Кнопка «Экспорт текущего профиля» сохраняет `cura-mobile-profile.json` в Загрузки —
-этот файл можно забрать на ПК или отправить другому пользователю.
+Real `.curaprofile` files are also supported: a ZIP archive with INI-style
+containers. All ZIP entries are merged; profiles with an empty `[values]` section
+are still listed (they simply contain no explicit overrides).
 
-## Принтеры
+"Export current profile" writes `cura-mobile-profile.json` to Downloads so it can
+be moved to a PC or sent to another user. "Save as new profile" keeps the current
+values inside the app, and "Delete profile" removes the selected imported profile.
 
-| Режим | Проверка | Загрузка | Запуск | Статус |
+## Printers
+
+| Mode | Check | Upload | Start | Status |
 |---|---|---|---|---|
 | OctoPrint | `GET /api/version` | `POST /api/files/local` (multipart, `select=true`) | `POST /api/printer/command` `{"command":"start"}` | `GET /api/job` |
 | Klipper / Moonraker | `GET /server/info` | `POST /server/files/upload` (`root=gcodes`) | `POST /printer/print/start` `{"filename":...}` | `GET /printer/objects/query?print_stats&virtual_sdcard` |
 
-Заголовок `X-Api-Key` отправляется, если поле ключа заполнено. В манифесте включён
-`usesCleartextTraffic`, поэтому работают обычные `http://` адреса в локальной сети.
-Для проверки без реального принтера есть `python tools\mock_printer.py` (порт 18080).
+`X-Api-Key` is sent when the key field is filled. `usesCleartextTraffic` is enabled
+in the manifest, so plain `http://` URLs work on a local network. A URL without a
+scheme gets `http://` prepended automatically. For testing without a real printer
+use `python tools\mock_printer.py` (port 18080).
 
-## Ограничения текущей версии
+## Current limitations
 
-* Некорректные числовые значения (например, температура сопла `0`) отклоняются
-  до вызова ядра — иначе `assert()` внутри CuraEngine завершал процесс приложения.
-* `Application::run()` в CuraEngine использует singleton и `exit(1)` при ошибках —
-  при повторном слайсинге в том же процессе возможны остаточные состояния. Для
-  надёжной работы нужно вызывать ядро в отдельном процессе или переписать вход
-  через `FffProcessor` напрямую.
-* Нет OpenMP: слайсинг идёт в один поток (на тестовом кубе 20×20×10 мм — около 1,3 с).
-* Нет 3MF и нескольких экструдеров; профили поддерживаются в упрощённом виде
-  (плоский `settings`-JSON, без наследования `inherits_from`).
-* Нет авторизации по пользователю/паролю и HTTPS с самоподписанными сертификатами;
-  только API-ключ и обычный HTTP.
-* Нет USB-OTG отправки — только сетевые OctoPrint / Moonraker.
-* Сетевые запросы идут из UI-потока в фоновом `Thread`, но без отмены при повороте экрана.
+* Invalid numeric values (for example nozzle temperature `0`) are rejected before
+  calling the engine — otherwise an `assert()` inside CuraEngine killed the process.
+* `Application::run()` in CuraEngine uses singletons and `exit(1)` on errors; a
+  second slice in the same process may keep stale state. A separate process or a
+  direct `FffProcessor` entry point would be a cleaner solution.
+* OpenMP is disabled: slicing is single-threaded (about 1.3 s for a 20×20×10 mm cube).
+* No 3MF and no multi-extruder support; profiles are simplified (flat settings,
+  no `inherits_from` resolution).
+* No user/password auth and no HTTPS with self-signed certificates — only an API
+  key and plain HTTP.
+* No USB-OTG sending — network OctoPrint / Moonraker only.
+* Network requests run on background threads but are not cancelled on rotation.
+* The full G-code preview is a toolpath visualization, not a physically accurate
+  mesh render; very large files are downsampled to 80 000 segments.
 
-## Что дальше
+## Roadmap
 
-1. Перейти на CuraEngine 5.9+ (Conan profile для Android arm64) либо аккуратно
-   бэкпортировать нужные функции в 4.13.2.
-2. Вынести слайсинг в отдельный процесс/сервис и добавить корректный прогресс.
-3. Добавить 3MF и полноценные профили Cura с наследованием.
-4. Добавить HTTPS/базовую авторизацию и USB-OTG отправку.
+1. Move to CuraEngine 5.9+ (Conan Android arm64 profile) or backport the needed features.
+2. Run the slicer in a separate process/service for isolation.
+3. Add 3MF and full Cura profile inheritance.
+4. Add HTTPS/basic auth and USB-OTG sending.
 
-## Лицензии
+## Licenses
 
-* CuraEngine — **AGPLv3** (`vendor/curaengine-4.13.2/LICENSE`). При распространении
-  приложения исходники должны быть доступны под AGPLv3.
+* CuraEngine — **AGPLv3** (`vendor/curaengine-4.13.2/LICENSE`). If you distribute
+  this application, its source must be available under AGPLv3 as well.
 * RapidJSON — MIT, stb — public domain, Clipper — Boost Software License.

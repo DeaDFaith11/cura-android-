@@ -11,6 +11,10 @@
         android:resizeableActivity="true">
 
         <activity
+            android:name=".GcodePreviewActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
