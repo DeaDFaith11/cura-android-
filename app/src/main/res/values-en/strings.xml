@@ -90,8 +90,11 @@
     <string name="preview_title">Finished G-code preview</string>
     <string name="preview_loading">Parsing G-code…</string>
     <string name="preview_stats">Layers: %1$d · segments: %2$d</string>
-    <string name="preview_legend">Blue — outer walls · Cyan — inner walls · Orange — infill · Red — supports · Gray — skirt/brim · Green — top/bottom</string>
+    <string name="preview_legend">Wireframe: green — model walls, red — supports</string>
     <string name="reset_view">Reset view</string>
+    <string name="preview_model">Model</string>
+    <string name="preview_supports">Supports</string>
+    <string name="wireframe">Wireframe</string>
     <string name="rotate_model">Rotate model</string>
     <string name="language">RU / EN</string>
 

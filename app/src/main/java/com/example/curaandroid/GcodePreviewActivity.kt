@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -13,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import java.io.File
 import kotlin.math.cos
@@ -30,17 +30,17 @@ data class GcodePreviewData(
     val minZ: Float, val maxZ: Float
 )
 
+/** Colors close to the desktop Cura layer/simulation view. */
 object PreviewColors {
-    val OUTER = Color.rgb(33, 150, 243)
-    val INNER = Color.rgb(0, 188, 212)
-    val INFILL = Color.rgb(255, 152, 0)
-    val SUPPORT = Color.rgb(244, 67, 54)
-    val SKIRT = Color.rgb(150, 150, 150)
-    val SKIN = Color.rgb(76, 175, 80)
+    val WALL = Color.rgb(76, 190, 110)     // green wireframe
+    val INFILL = Color.rgb(180, 220, 90)   // light green infill
+    val SUPPORT = Color.rgb(235, 60, 55)   // red supports
+    val SKIRT = Color.rgb(60, 160, 100)    // green skirt
+    val SKIN = Color.rgb(230, 210, 50)     // yellow skins
 }
 
 object GcodeParser {
-    private const val MAX_SEGMENTS = 80_000
+    private const val MAX_SEGMENTS = 120_000
 
     fun parse(file: File): GcodePreviewData {
         val coords = FloatArray(MAX_SEGMENTS * 6)
@@ -55,7 +55,7 @@ object GcodeParser {
         var lastE = 0f
         var eBase = 0f
         var hasPosition = false
-        var color = PreviewColors.OUTER
+        var color = PreviewColors.WALL
 
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -100,14 +100,10 @@ object GcodeParser {
                     val extruding = absoluteE > lastE + 0.00001f
                     lastE = absoluteE
                     if (extruding && hasPosition) {
-                        val layerKeep = layers % 3 == 0
-                        val keep = when (color) {
-                            PreviewColors.INFILL -> false
-                            PreviewColors.SKIN -> layerKeep && processed % 4 == 0
-                            PreviewColors.SKIRT -> layerKeep
-                            PreviewColors.SUPPORT -> true
-                            else -> layerKeep
-                        }
+                        // Wireframe: only perimeters, supports and skirt are drawn.
+                        val keep = color == PreviewColors.WALL ||
+                                color == PreviewColors.SUPPORT ||
+                                color == PreviewColors.SKIRT
                         processed++
                         if (keep) {
                             val offset = count * 6
@@ -137,24 +133,22 @@ object GcodeParser {
     }
 
     private fun colorFor(type: String): Int = when {
-        type.contains("WALL-OUTER") -> PreviewColors.OUTER
-        type.contains("WALL-INNER") -> PreviewColors.INNER
+        type.contains("WALL") -> PreviewColors.WALL
         type.contains("SUPPORT") -> PreviewColors.SUPPORT
         type.contains("SKIRT") || type.contains("BRIM") -> PreviewColors.SKIRT
-        type.contains("FILL") || type.contains("INFILL") -> PreviewColors.INFILL
         type.contains("TOP") || type.contains("BOTTOM") || type.contains("SKIN") -> PreviewColors.SKIN
-        else -> PreviewColors.OUTER
+        else -> PreviewColors.INFILL
     }
 }
 
-/** Solid STL-like model with red support/skirt toolpaths from the G-code on top. */
+/** Desktop-Cura-like layer view: colored toolpaths, bed grid and a layer slider. */
 class GcodePreviewView(context: Context) : View(context) {
-    private var mesh: MeshPreview? = null
     private var data: GcodePreviewData? = null
-    private var overlayIndices = IntArray(0)
+    private var order = IntArray(0)
+    private var currentLayer = Int.MAX_VALUE
     private var yaw = 0.7f
-    private var pitch = 0.5f
-    private var zoom = 1.15f
+    private var pitch = 0.6f
+    private var zoom = 1f
     private var lastX = 0f
     private var lastY = 0f
 
@@ -166,15 +160,16 @@ class GcodePreviewView(context: Context) : View(context) {
         }
     })
 
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0.7f
-        color = Color.argb(90, 20, 40, 60)
+        strokeWidth = 0.8f
+        alpha = 160
     }
-    private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.4f
+        strokeWidth = 0.6f
+        color = Color.rgb(190, 200, 210)
+        alpha = 130
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.DKGRAY
@@ -182,24 +177,23 @@ class GcodePreviewView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
 
-    fun setMesh(value: MeshPreview?) {
-        mesh = value
-        invalidate()
-    }
-
     fun setData(value: GcodePreviewData) {
         data = value
-        overlayIndices = value.colors.indices.filter {
-            value.colors[it] == PreviewColors.SUPPORT || value.colors[it] == PreviewColors.SKIRT
-        }.toIntArray()
+        order = value.colors.indices.sortedWith(
+            compareBy<Int> { value.zs[it] }.thenBy { value.colors[it] }
+        ).toIntArray()
+        currentLayer = value.layers
         invalidate()
     }
 
-    fun overlayCount() = overlayIndices.size
+    fun setLayer(layer: Int) {
+        currentLayer = layer
+        invalidate()
+    }
 
     fun rotate(dYaw: Float, dPitch: Float) {
         yaw += dYaw
-        pitch = (pitch + dPitch).coerceIn(-1.2f, 1.2f)
+        pitch = (pitch + dPitch).coerceIn(0.05f, 1.2f)
         invalidate()
     }
 
@@ -210,8 +204,8 @@ class GcodePreviewView(context: Context) : View(context) {
 
     fun resetView() {
         yaw = 0.7f
-        pitch = 0.5f
-        zoom = 1.15f
+        pitch = 0.6f
+        zoom = 1f
         invalidate()
     }
 
@@ -234,132 +228,64 @@ class GcodePreviewView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val model = mesh
-        val gcode = data
-        if (model == null && gcode == null) {
+        val model = data
+        if (model == null || model.coords.isEmpty()) {
             canvas.drawText(context.getString(R.string.preview_loading), width / 2f, height / 2f, hintPaint)
             return
         }
-
+        val cx = (model.minX + model.maxX) / 2f
+        val cy = (model.minY + model.maxY) / 2f
+        val span = max(model.maxX - model.minX, model.maxY - model.minY).coerceAtLeast(1f)
+        val scale = min(width, height) * 0.36f / (span / 2f) * zoom
         val cosY = cos(yaw); val sinY = sin(yaw)
         val cosP = cos(pitch); val sinP = sin(pitch)
 
-        if (model != null && model.triangles.isNotEmpty()) {
-            drawMesh(canvas, model, cosY, sinY, cosP, sinP)
+        fun project(x: Float, y: Float, z: Float): Pair<Float, Float> {
+            val ax = x - cx
+            val ay = y - cy
+            val rx = ax * cosY - ay * sinY
+            val ry = ax * sinY + ay * cosY
+            val sy = (z - model.minZ) * cosP - ry * sinP
+            return width / 2f + rx * scale to height * 0.62f - sy * scale
         }
-        if (gcode != null && gcode.coords.isNotEmpty()) {
-            drawOverlay(canvas, gcode, cosY, sinY, cosP, sinP)
+
+        // Bed grid at z = minZ.
+        val steps = 10
+        for (i in 0..steps) {
+            val gx = model.minX + (model.maxX - model.minX) * i / steps
+            val gy = model.minY + (model.maxY - model.minY) * i / steps
+            val a = project(gx, model.minY, model.minZ)
+            val b = project(gx, model.maxY, model.minZ)
+            canvas.drawLine(a.first, a.second, b.first, b.second, gridPaint)
+            val c = project(model.minX, gy, model.minZ)
+            val d = project(model.maxX, gy, model.minZ)
+            canvas.drawLine(c.first, c.second, d.first, d.second, gridPaint)
         }
-    }
 
-    private fun drawMesh(canvas: Canvas, model: MeshPreview, cosY: Float, sinY: Float, cosP: Float, sinP: Float) {
-        val cx = (model.min[0] + model.max[0]) / 2f
-        val cy = (model.min[1] + model.max[1]) / 2f
-        val cz = (model.min[2] + model.max[2]) / 2f
-        val extent = max(
-            model.max[0] - model.min[0],
-            max(model.max[1] - model.min[1], model.max[2] - model.min[2])
-        ).coerceAtLeast(1f)
-        val scale = min(width, height) * 0.42f / (extent / 2f) * zoom
-        val centerX = width / 2f
-        val centerY = height / 2f
-
-        val faces = ArrayList<Face>(model.triangleCount)
-        val t = model.triangles
-        var i = 0
-        while (i < t.size) {
-            val x0 = t[i] - cx; val y0 = t[i + 1] - cy; val z0 = t[i + 2] - cz
-            val x1 = t[i + 3] - cx; val y1 = t[i + 4] - cy; val z1 = t[i + 5] - cz
-            val x2 = t[i + 6] - cx; val y2 = t[i + 7] - cy; val z2 = t[i + 8] - cz
-            i += 9
-
-            val ax = x0 * cosY + z0 * sinY
-            val az = -x0 * sinY + z0 * cosY
-            val ay = y0 * cosP - az * sinP
-            val d0 = y0 * sinP + az * cosP
-            val bx = x1 * cosY + z1 * sinY
-            val bz = -x1 * sinY + z1 * cosY
-            val by = y1 * cosP - bz * sinP
-            val d1 = y1 * sinP + bz * cosP
-            val dx = x2 * cosY + z2 * sinY
-            val dz = -x2 * sinY + z2 * cosY
-            val dy = y2 * cosP - dz * sinP
-            val d2 = y2 * sinP + dz * cosP
-
-            val ux = bx - ax; val uy = by - ay; val uz = bz - az
-            val vx = dx - ax; val vy = dy - ay; val vz = dz - az
-            val nx = uy * vz - uz * vy
-            val ny = uz * vx - ux * vz
-            val nz = ux * vy - uy * vx
-            val length = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1f)
-            faces.add(
-                Face(
-                    floatArrayOf(
-                        ax * scale + centerX, ay * scale + centerY,
-                        bx * scale + centerX, by * scale + centerY,
-                        dx * scale + centerX, dy * scale + centerY
-                    ),
-                    (d0 + d1 + d2) / 3f,
-                    kotlin.math.abs(nz / length)
-                )
-            )
-        }
-        faces.sortBy { it.depth }
-        for (face in faces) {
-            val path = Path()
-            val p = face.points
-            path.moveTo(p[0], p[1]); path.lineTo(p[2], p[3]); path.lineTo(p[4], p[5]); path.close()
-            val shade = (110 + face.light * 130).toInt().coerceIn(0, 255)
-            fillPaint.color = Color.rgb((shade * 0.75f).toInt(), shade, (shade * 0.92f).toInt())
-            canvas.drawPath(path, fillPaint)
-            canvas.drawPath(path, edgePaint)
-        }
-    }
-
-    private fun drawOverlay(canvas: Canvas, gcode: GcodePreviewData, cosY: Float, sinY: Float, cosP: Float, sinP: Float) {
-        val cx = (gcode.minX + gcode.maxX) / 2f
-        val cy = (gcode.minY + gcode.maxY) / 2f
-        val cz = (gcode.minZ + gcode.maxZ) / 2f
-        val span = max(
-            max(gcode.maxX - gcode.minX, gcode.maxY - gcode.minY),
-            (gcode.maxZ - gcode.minZ) * 2f
-        ).coerceAtLeast(1f)
-        val scale = min(width, height) * 0.42f / (span / 2f) * zoom
+        val zSpan = (model.maxZ - model.minZ).coerceAtLeast(0.01f)
+        val zLimit = if (currentLayer >= model.layers) model.maxZ + 1f
+        else model.minZ + zSpan * (currentLayer.toFloat() / model.layers.coerceAtLeast(1))
 
         var previousColor = -1
-        for (index in overlayIndices) {
+        for (index in order) {
+            if (model.zs[index] > zLimit) continue
             val offset = index * 6
-            val ax = gcode.coords[offset] - cx
-            val ay = gcode.coords[offset + 1] - cy
-            val az = gcode.coords[offset + 2] - cz
-            val bx = gcode.coords[offset + 3] - cx
-            val by = gcode.coords[offset + 4] - cy
-            val bz = gcode.coords[offset + 5] - cz
-            val arx = ax * cosY - ay * sinY
-            val ary = ax * sinY + ay * cosY
-            val brx = bx * cosY - by * sinY
-            val bry = bx * sinY + by * cosY
-            val asy = az * cosP - ary * sinP
-            val bsy = bz * cosP - bry * sinP
-            if (previousColor != gcode.colors[index]) {
-                overlayPaint.color = gcode.colors[index]
-                overlayPaint.alpha = 190
-                previousColor = gcode.colors[index]
+            val a = project(model.coords[offset], model.coords[offset + 1], model.coords[offset + 2])
+            val b = project(model.coords[offset + 3], model.coords[offset + 4], model.coords[offset + 5])
+            if (previousColor != model.colors[index]) {
+                pathPaint.color = model.colors[index]
+                previousColor = model.colors[index]
             }
-            canvas.drawLine(
-                width / 2f + arx * scale, height / 2f - asy * scale,
-                width / 2f + brx * scale, height / 2f - bsy * scale,
-                overlayPaint
-            )
+            canvas.drawLine(a.first, a.second, b.first, b.second, pathPaint)
         }
-    }
 
-    private data class Face(val points: FloatArray, val depth: Float, val light: Float)
+    }
 }
 
 class GcodePreviewActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var view: GcodePreviewView
+    private lateinit var layerSeek: SeekBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -373,9 +299,19 @@ class GcodePreviewActivity : Activity() {
 
         view = GcodePreviewView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            setBackgroundColor(Color.rgb(250, 250, 252))
+            setBackgroundColor(Color.rgb(252, 252, 253))
         }
         root.addView(view)
+
+        layerSeek = SeekBar(this).apply { max = 0 }
+        layerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                view.setLayer(progress + 1)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        root.addView(layerSeek)
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -410,25 +346,17 @@ class GcodePreviewActivity : Activity() {
         setContentView(root)
 
         val gcodePath = intent.getStringExtra("path")
-        val stlPath = intent.getStringExtra("stl_path")
         if (gcodePath == null) {
             info.text = getString(R.string.need_slice)
             return
         }
         Thread {
             val gcode = GcodeParser.parse(File(gcodePath))
-            val stl = stlPath?.let { path ->
-                val file = File(path)
-                if (file.exists()) try { StlParser.parse(file) } catch (_: Exception) { null } else null
-            }
             runOnUiThread {
-                view.setMesh(stl)
                 view.setData(gcode)
-                val triangles = stl?.triangleCount ?: 0
-                info.text = getString(
-                    R.string.preview_stats, gcode.layers,
-                    triangles + view.overlayCount()
-                )
+                layerSeek.max = (gcode.layers - 1).coerceAtLeast(0)
+                layerSeek.progress = layerSeek.max
+                info.text = getString(R.string.preview_stats, gcode.layers, gcode.colors.size)
             }
         }.start()
     }

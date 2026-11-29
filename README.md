@@ -12,10 +12,9 @@ same slicing engine.
 * Slicing in a background thread using CuraEngine.
 * G-code statistics (size, layer count, estimated time from `;TIME:`).
 * 2D layer preview with a slider.
-* Full-model G-code preview opened from the bottom button: the original STL mesh is
-  rendered with the same clean shading as the STL preview, and the support/skirt
-  toolpaths from the G-code are overlaid in red/gray. Rotation buttons, pinch zoom
-  and a reset-view button are provided.
+* Full-model preview opened from the bottom button: a desktop-Cura-like wireframe
+  of the sliced toolpaths (green walls, red supports) on a bed grid with a layer
+  slider. Rotation buttons, pinch zoom and a reset-view button are provided.
 * Save G-code to Downloads via MediaStore.
 * Import Cura profiles from a PC: plain JSON and real `.curaprofile` files
   (ZIP archives with INI sections, including multi-entry global + extruder stacks).
@@ -102,7 +101,8 @@ Any Cura-style JSON is accepted: a root object `{"name": "...", "settings": {...
 (or `overrides`), or a flat object of setting values. Values may be strings, numbers,
 booleans or `{"value": ...}` objects. Keys such as `layer_height` or
 `infill_sparse_density` are applied to the UI fields; all other settings are passed
-to CuraEngine as `-s key=value` on top of the built-in values.
+to CuraEngine as `-s key=value`. Values currently visible in the UI override the
+stored profile values when slicing, so editing a field always takes effect.
 
 Real `.curaprofile` files are also supported: a ZIP archive with INI-style
 containers. All ZIP entries are merged; profiles with an empty `[values]` section

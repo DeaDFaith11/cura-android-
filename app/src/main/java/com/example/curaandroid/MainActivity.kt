@@ -575,7 +575,10 @@ class MainActivity : Activity() {
 
     private fun applyProfile(profile: CuraProfile) {
         activeProfile = profile
-        for ((key, value) in profile.settings) {
+        // Profiles with no explicit values fall back to the built-in defaults.
+        val values = if (profile.settings.isEmpty()) ProfileManager.builtIn().settings
+        else profile.settings
+        for ((key, value) in values) {
             settingsFields[key]?.setText(value)
             expertFields[key]?.setText(value)
         }
@@ -711,6 +714,9 @@ class MainActivity : Activity() {
 
     private fun collectSettingsMap(): LinkedHashMap<String, String> {
         val result = LinkedHashMap<String, String>()
+        // Profile provides all stored settings (including ones without UI fields);
+        // values currently visible in the UI override them.
+        result.putAll(activeProfile.settings)
         fun field(key: String) = settingsFields[key]?.text?.toString()?.trim().orEmpty()
 
         val layerHeight = field("layer_height").toFloatOrNull() ?: 0.2f
@@ -732,7 +738,6 @@ class MainActivity : Activity() {
             val value = edit.text?.toString()?.trim().orEmpty()
             if (value.isNotEmpty()) result[key] = value
         }
-        result.putAll(activeProfile.settings)
         return result
     }
 
@@ -790,7 +795,6 @@ class MainActivity : Activity() {
         }
         val intent = Intent(this, GcodePreviewActivity::class.java)
             .putExtra("path", file.absolutePath)
-            .putExtra("stl_path", modelFile?.absolutePath)
         startActivity(intent)
     }
 

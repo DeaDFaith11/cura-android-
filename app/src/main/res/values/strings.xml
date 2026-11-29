@@ -90,8 +90,11 @@
     <string name="preview_title">Превью готового G-code</string>
     <string name="preview_loading">Разбор G-code…</string>
     <string name="preview_stats">Слоёв: %1$d · сегментов: %2$d</string>
-    <string name="preview_legend">Синий — стенки · Голубой — внутренние стенки · Оранжевый — заполнение · Красный — поддержки · Серый — юбка/брим · Зелёный — верх/низ</string>
+    <string name="preview_legend">Каркас: зелёный — стенки модели, красный — поддержки</string>
     <string name="reset_view">Сброс вида</string>
+    <string name="preview_model">Модель</string>
+    <string name="preview_supports">Поддержки</string>
+    <string name="wireframe">Каркас</string>
     <string name="rotate_model">Поворот модели</string>
     <string name="language">RU / EN</string>
 
