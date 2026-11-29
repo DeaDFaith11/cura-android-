@@ -10,6 +10,8 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -121,6 +123,11 @@ class MainActivity : Activity() {
         handleExtras(newIntent)
     }
 
+    override fun onPause() {
+        saveUiState()
+        super.onPause()
+    }
+
     private fun currentLanguage(): String = prefs.getString("lang", "ru") ?: "ru"
 
     @Suppress("DEPRECATION")
@@ -156,6 +163,8 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // Prevent stale adb extras from firing again after a language-triggered recreate.
+        source.replaceExtras(Bundle())
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -188,14 +197,14 @@ class MainActivity : Activity() {
     }
 
     private fun handlePickedProfile(uri: Uri) {
-        val temporary = File(filesDir, "incoming_profile")
+        val originalName = (displayName(uri) ?: "profile")
+            .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+        val temporary = File(filesDir, "incoming_$originalName")
         try {
             contentResolver.openInputStream(uri).use { input ->
                 FileOutputStream(temporary).use { output -> input?.copyTo(output) }
             }
-            val name = displayName(uri)?.removeSuffix(".json")?.removeSuffix(".curaprofile")
-                ?: "profile"
-            val profile = ProfileManager.store(File(filesDir, "profiles"), temporary, name)
+            val profile = ProfileManager.store(File(filesDir, "profiles"), temporary, originalName)
             temporary.delete()
             refreshProfiles()
             val index = profiles.indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
@@ -225,6 +234,7 @@ class MainActivity : Activity() {
         languageButton = Button(this).apply { text = getString(R.string.language) }
         languageButton.setOnClickListener {
             prefs.edit().putString("lang", if (currentLanguage() == "ru") "en" else "ru").apply()
+            saveUiState()
             recreate()
         }
         root.addView(languageButton)
@@ -291,14 +301,18 @@ class MainActivity : Activity() {
 
         // ---- Basic settings ----
         root.addView(title(getString(R.string.settings_title), 17f))
-        settingsFields["layer_height"] = numberField(root, getString(R.string.layer_height), "0.2")
-        settingsFields["infill_sparse_density"] = numberField(root, getString(R.string.infill), "20")
-        settingsFields["wall_line_count"] = numberField(root, getString(R.string.walls), "2")
+        settingsFields["layer_height"] =
+            numberField(root, getString(R.string.layer_height), pref("set.layer_height", "0.2"))
+        settingsFields["infill_sparse_density"] =
+            numberField(root, getString(R.string.infill), pref("set.infill_sparse_density", "20"))
+        settingsFields["wall_line_count"] =
+            numberField(root, getString(R.string.walls), pref("set.wall_line_count", "2"))
         settingsFields["material_print_temperature"] =
-            numberField(root, getString(R.string.nozzle_temp), "205")
+            numberField(root, getString(R.string.nozzle_temp), pref("set.material_print_temperature", "205"))
         settingsFields["material_bed_temperature"] =
-            numberField(root, getString(R.string.bed_temp), "60")
-        settingsFields["speed_print"] = numberField(root, getString(R.string.speed), "60")
+            numberField(root, getString(R.string.bed_temp), pref("set.material_bed_temperature", "60"))
+        settingsFields["speed_print"] =
+            numberField(root, getString(R.string.speed), pref("set.speed_print", "60"))
 
         expertButton = Button(this).apply { text = getString(R.string.expert_mode) }
         expertButton.setOnClickListener {
@@ -312,8 +326,9 @@ class MainActivity : Activity() {
         expertPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         expertDefinitions.forEach { field ->
             val label = getString(field.labelRes)
-            val edit = if (field.numeric) numberField(expertPanel, label, field.default)
-            else textField(expertPanel, label, field.default)
+            val value = pref("exp.${field.key}", field.default)
+            val edit = if (field.numeric) numberField(expertPanel, label, value)
+            else textField(expertPanel, label, value)
             expertFields[field.key] = edit
         }
         root.addView(expertPanel)
@@ -366,15 +381,27 @@ class MainActivity : Activity() {
                 arrayOf("OctoPrint", "Klipper (Moonraker)")
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         }
+        printerTypeSpinner.setSelection(prefs.getInt("printer.type", 0))
         root.addView(printerTypeSpinner)
 
-        printerUrl = EditText(this).apply { hint = getString(R.string.printer_url_hint) }
+        printerUrl = EditText(this).apply {
+            hint = getString(R.string.printer_url_hint)
+            setText(pref("printer.url", "http://"))
+        }
         root.addView(printerUrl)
-        printerKey = EditText(this).apply { hint = getString(R.string.api_key_hint) }
+        printerKey = EditText(this).apply {
+            hint = getString(R.string.api_key_hint)
+            setText(pref("printer.key", ""))
+        }
         root.addView(printerKey)
-        remoteName = EditText(this).apply { setText(R.string.remote_name) }
+        remoteName = EditText(this).apply {
+            setText(pref("printer.name", getString(R.string.remote_name)))
+        }
         root.addView(remoteName)
-        startPrintCheck = CheckBox(this).apply { text = getString(R.string.start_print); isChecked = true }
+        startPrintCheck = CheckBox(this).apply {
+            text = getString(R.string.start_print)
+            isChecked = prefs.getBoolean("printer.start", true)
+        }
         root.addView(startPrintCheck)
 
         val check = Button(this).apply { text = getString(R.string.check_connection) }
@@ -411,6 +438,21 @@ class MainActivity : Activity() {
         }
         root.addView(layerPreview)
 
+        // Save every edit immediately: force-stop or a crash must not lose settings.
+        (settingsFields.values + expertFields.values + listOf(printerUrl, printerKey, remoteName))
+            .forEach { field ->
+                field.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: Editable?) = saveUiState()
+                })
+            }
+        printerTypeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = saveUiState()
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        startPrintCheck.setOnCheckedChangeListener { _, _ -> saveUiState() }
+
         status.text = getString(R.string.preparing)
         return ScrollView(this).apply { addView(root) }
     }
@@ -427,6 +469,29 @@ class MainActivity : Activity() {
         val id = profile.file?.absolutePath ?: ProfileManager.DEFAULT_NAME
         prefs.edit().putString("last_profile", id).apply()
     }
+
+    /** Persist every editable value so rotation, language change or restart keeps them. */
+    private fun saveUiState() {
+        if (!::modelInfo.isInitialized) return
+        val editor = prefs.edit()
+        settingsFields.forEach { (key, field) ->
+            editor.putString("set.$key", field.text?.toString().orEmpty())
+        }
+        expertFields.forEach { (key, field) ->
+            editor.putString("exp.$key", field.text?.toString().orEmpty())
+        }
+        if (::printerTypeSpinner.isInitialized) {
+            editor.putInt("printer.type", printerTypeSpinner.selectedItemPosition)
+        }
+        if (::printerUrl.isInitialized) editor.putString("printer.url", printerUrl.text?.toString().orEmpty())
+        if (::printerKey.isInitialized) editor.putString("printer.key", printerKey.text?.toString().orEmpty())
+        if (::remoteName.isInitialized) editor.putString("printer.name", remoteName.text?.toString().orEmpty())
+        if (::startPrintCheck.isInitialized) editor.putBoolean("printer.start", startPrintCheck.isChecked)
+        editor.apply()
+    }
+
+    private fun pref(key: String, default: String): String =
+        prefs.getString(key, default) ?: default
 
     private fun launchPicker(type: String, requestCode: Int, chooser: String) {
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply { this.type = type }
@@ -469,6 +534,7 @@ class MainActivity : Activity() {
         } else {
             getString(R.string.profile_file_hint, profile.file.name, profile.settings.size)
         }
+        saveUiState()
     }
 
     private fun refreshProfiles() {
@@ -660,9 +726,18 @@ class MainActivity : Activity() {
         contentResolver.openOutputStream(uri).use { it!!.write(bytes) }
     }
 
+    private fun normalizeUrl(raw: String): String {
+        val value = raw.trim()
+        return when {
+            value.startsWith("http://", true) || value.startsWith("https://", true) -> value
+            value.isEmpty() -> "http://"
+            else -> "http://$value"
+        }
+    }
+
     private fun withPrinterClient(action: (PrinterClient) -> PrinterResult) {
-        val url = printerUrl.text.toString().trim()
-        if (url.isBlank()) {
+        val url = normalizeUrl(printerUrl.text.toString())
+        if (url == "http://") {
             toast(getString(R.string.need_url))
             return
         }
@@ -671,6 +746,7 @@ class MainActivity : Activity() {
             if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
             else PrinterType.KLIPPER
         )
+        saveUiState()
         printerStatus.text = getString(R.string.querying)
         Thread {
             val result = try {
@@ -688,8 +764,8 @@ class MainActivity : Activity() {
             toast(getString(R.string.need_slice))
             return
         }
-        val url = printerUrl.text.toString().trim()
-        if (url.isBlank()) {
+        val url = normalizeUrl(printerUrl.text.toString())
+        if (url == "http://") {
             toast(getString(R.string.need_url))
             return
         }
@@ -700,6 +776,7 @@ class MainActivity : Activity() {
         )
         val name = remoteName.text.toString().trim().ifEmpty { "cura-mobile.gcode" }
         val start = startPrintCheck.isChecked
+        saveUiState()
         printerStatus.text = getString(R.string.uploading)
         Thread {
             val result = client.uploadAndPrint(file, name, start)

@@ -19,9 +19,19 @@ object ProfileManager {
         "machine", "extruder", "profile", "description", "author", "settings", "overrides"
     )
 
-    fun builtIn(): CuraProfile = CuraProfile(DEFAULT_NAME, emptyMap())
+    fun builtIn(): CuraProfile = CuraProfile(
+        DEFAULT_NAME,
+        mapOf(
+            "layer_height" to "0.2",
+            "infill_sparse_density" to "20",
+            "wall_line_count" to "2",
+            "material_print_temperature" to "205",
+            "material_bed_temperature" to "60",
+            "speed_print" to "60"
+        )
+    )
 
-    /** Loads JSON profiles and Cura's .curaprofile (ZIP with INI sections). */
+    /** Loads JSON profiles and Cura's .curaprofile (ZIP with one or more INI containers). */
     fun load(directory: File): List<CuraProfile> {
         val profiles = mutableListOf(builtIn())
         directory.mkdirs()
@@ -41,11 +51,11 @@ object ProfileManager {
     fun parse(file: File): CuraProfile? {
         val bytes = file.readBytes()
         return if (bytes.size > 1 && bytes[0] == 'P'.toByte() && bytes[1] == 'K'.toByte()) {
-            parseCuraProfile(String(readFirstZipEntry(bytes), Charsets.UTF_8), file)
+            parseCuraProfile(readZipEntries(bytes), file)
         } else {
             val text = String(bytes, Charsets.UTF_8)
             if (text.trimStart().startsWith("{")) parseJson(text, file)
-            else parseCuraProfile(text, file)
+            else parseCuraProfile(listOf(text), file)
         }
     }
 
@@ -73,44 +83,50 @@ object ProfileManager {
         return CuraProfile(root.optString("name", file.nameWithoutExtension), settings, file)
     }
 
-    /** Cura exports .curaprofile as a ZIP containing an INI-like container. */
-    private fun parseCuraProfile(text: String, file: File): CuraProfile? {
-        var section = ""
-        var name = file.nameWithoutExtension
+    /** Cura exports .curaprofile as a ZIP of INI containers (global + extruder stacks). */
+    private fun parseCuraProfile(entries: List<String>, file: File): CuraProfile? {
         val settings = LinkedHashMap<String, String>()
-        text.lineSequence().forEach { raw ->
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) return@forEach
-            if (line.startsWith("[") && line.endsWith("]")) {
-                section = line.removePrefix("[").removeSuffix("]").trim().lowercase()
-                return@forEach
-            }
-            val separator = line.indexOf('=')
-            if (separator < 0) return@forEach
-            val key = line.substring(0, separator).trim()
-            val value = line.substring(separator + 1).trim()
-            when (section) {
-                "general" -> if (key.equals("name", true) && value.isNotEmpty()) name = value
-                "values" -> if (value.isNotEmpty()) settings[key] = value
+        var name: String? = null
+        for (text in entries) {
+            var section = ""
+            text.lineSequence().forEach { raw ->
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) return@forEach
+                if (line.startsWith("[") && line.endsWith("]")) {
+                    section = line.removePrefix("[").removeSuffix("]").trim().lowercase()
+                    return@forEach
+                }
+                val separator = line.indexOf('=')
+                if (separator < 0) return@forEach
+                val key = line.substring(0, separator).trim()
+                val value = line.substring(separator + 1).trim()
+                when (section) {
+                    "general" -> if (key.equals("name", true) && value.isNotEmpty() && name == null) {
+                        name = value
+                    }
+                    "values" -> if (value.isNotEmpty()) settings[key] = value
+                }
             }
         }
-        if (settings.isEmpty()) return null
-        return CuraProfile(name, settings, file)
+        val profileName = name ?: return null
+        // A profile with no explicit overrides is still a valid, selectable profile.
+        return CuraProfile(profileName, settings, file)
     }
 
-    private fun readFirstZipEntry(bytes: ByteArray): ByteArray {
+    private fun readZipEntries(bytes: ByteArray): List<String> {
+        val result = ArrayList<String>()
         ZipInputStream(bytes.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val output = ByteArrayOutputStream()
                     zip.copyTo(output)
-                    return output.toByteArray()
+                    result.add(String(output.toByteArray(), Charsets.UTF_8))
                 }
                 entry = zip.nextEntry
             }
         }
-        return ByteArray(0)
+        return result
     }
 
     fun store(directory: File, source: File, displayName: String): CuraProfile {
