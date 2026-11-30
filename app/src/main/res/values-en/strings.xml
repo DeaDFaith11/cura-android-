@@ -95,6 +95,7 @@
     <string name="preview_model">Model</string>
     <string name="preview_supports">Supports</string>
     <string name="wireframe">Wireframe</string>
+    <string name="profile_empty_hint">No explicit values in file — keeping current ones</string>
     <string name="rotate_model">Rotate model</string>
     <string name="language">RU / EN</string>
 

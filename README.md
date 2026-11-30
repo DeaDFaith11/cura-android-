@@ -23,6 +23,8 @@ same slicing engine.
   language choice across restarts. Changes are saved immediately.
 * Slicing progress (stage name + percent) reported by CuraEngine itself through JNI hooks.
 * Expert mode with about 20 additional slicing parameters.
+* Styled UI with color-coded buttons and a soft gradient background; model rotation
+  is always on (no extra button).
 * UI in Russian and English — language follows the system locale
   (`values/strings.xml` and `values-en/strings.xml`); there is no in-app switch.
 * Connect to **OctoPrint** and **Klipper (Moonraker)**: check connection, upload

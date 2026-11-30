@@ -95,6 +95,7 @@
     <string name="preview_model">Модель</string>
     <string name="preview_supports">Поддержки</string>
     <string name="wireframe">Каркас</string>
+    <string name="profile_empty_hint">В файле нет явных значений — используются текущие</string>
     <string name="rotate_model">Поворот модели</string>
     <string name="language">RU / EN</string>
 

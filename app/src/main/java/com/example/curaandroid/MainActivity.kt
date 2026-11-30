@@ -57,7 +57,6 @@ class MainActivity : Activity() {
     private lateinit var profileSpinner: Spinner
     private lateinit var profileAdapter: ArrayAdapter<String>
     private lateinit var profileHint: TextView
-    private lateinit var rotateButton: Button
     private lateinit var expertButton: Button
     private lateinit var expertPanel: LinearLayout
 
@@ -285,38 +284,23 @@ class MainActivity : Activity() {
             ?: 0
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.app_background)
             setPadding(32, 32 + statusBarHeight, 32, 48)
         }
         root.addView(title(getString(R.string.title)))
 
-        val pick = Button(this).apply { text = getString(R.string.select_model) }
+        val pick = actionButton(getString(R.string.select_model))
         pick.setOnClickListener { launchPicker("*/*", REQUEST_PICK_MODEL, getString(R.string.pick_stl)) }
         root.addView(pick)
 
         modelInfo = TextView(this).apply { text = getString(R.string.model_none); textSize = 15f }
         root.addView(modelInfo)
 
-        rotateButton = Button(this).apply { text = getString(R.string.rotate_model) }
-        rotateButton.setOnClickListener {
-            val enabled = !modelPreview.rotationEnabled
-            modelPreview.rotationEnabled = enabled
-            rotateButton.isSelected = enabled
-            rotateButton.setBackgroundColor(
-                if (enabled) Color.rgb(120, 190, 140) else Color.rgb(224, 224, 224)
-            )
-            prefs.edit().putBoolean("rotate", enabled).apply()
-        }
-        root.addView(rotateButton)
-
         modelPreview = StlPreviewView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 380)
                 .also { it.topMargin = 12; it.bottomMargin = 12 }
             setBackgroundColor(Color.rgb(238, 244, 250))
-            rotationEnabled = prefs.getBoolean("rotate", false)
-        }
-        rotateButton.isSelected = modelPreview.rotationEnabled
-        if (modelPreview.rotationEnabled) {
-            rotateButton.setBackgroundColor(Color.rgb(120, 190, 140))
+            rotationEnabled = true
         }
         root.addView(modelPreview)
 
@@ -331,13 +315,13 @@ class MainActivity : Activity() {
         profileHint = TextView(this).apply { textSize = 13f }
         root.addView(profileHint)
 
-        val importProfile = Button(this).apply { text = getString(R.string.import_profile) }
+        val importProfile = actionButton(getString(R.string.import_profile))
         importProfile.setOnClickListener {
             launchPicker("*/*", REQUEST_PICK_PROFILE, getString(R.string.pick_profile))
         }
         root.addView(importProfile)
 
-        val exportProfile = Button(this).apply { text = getString(R.string.export_profile) }
+        val exportProfile = actionButton(getString(R.string.export_profile))
         exportProfile.setOnClickListener {
             try {
                 val json = ProfileManager.exportJson("Cura Mobile", collectSettingsMap())
@@ -349,11 +333,11 @@ class MainActivity : Activity() {
         }
         root.addView(exportProfile)
 
-        val saveNew = Button(this).apply { text = getString(R.string.save_profile) }
+        val saveNew = actionButton(getString(R.string.save_profile))
         saveNew.setOnClickListener { saveAsProfile() }
         root.addView(saveNew)
 
-        val delete = Button(this).apply { text = getString(R.string.delete_profile) }
+        val delete = actionButton(getString(R.string.delete_profile))
         delete.setOnClickListener { deleteSelectedProfile() }
         root.addView(delete)
 
@@ -372,7 +356,7 @@ class MainActivity : Activity() {
         settingsFields["speed_print"] =
             numberField(root, getString(R.string.speed), pref("set.speed_print", "60"))
 
-        expertButton = Button(this).apply { text = getString(R.string.expert_mode) }
+        expertButton = actionButton(getString(R.string.expert_mode))
         expertButton.setOnClickListener {
             val show = expertPanel.visibility != View.VISIBLE
             expertPanel.visibility = if (show) View.VISIBLE else View.GONE
@@ -424,7 +408,7 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        sliceButton = Button(this).apply { text = getString(R.string.slice) }
+        sliceButton = actionButton(getString(R.string.slice), accent = true)
         sliceButton.setOnClickListener { startSlice() }
         root.addView(sliceButton)
 
@@ -446,7 +430,7 @@ class MainActivity : Activity() {
         }
         root.addView(stats)
 
-        val save = Button(this).apply { text = getString(R.string.save_gcode) }
+        val save = actionButton(getString(R.string.save_gcode))
         save.setOnClickListener { saveGcode() }
         root.addView(save)
 
@@ -482,15 +466,15 @@ class MainActivity : Activity() {
         }
         root.addView(startPrintCheck)
 
-        val check = Button(this).apply { text = getString(R.string.check_connection) }
+        val check = actionButton(getString(R.string.check_connection))
         check.setOnClickListener { withPrinterClient { it.check() } }
         root.addView(check)
 
-        val send = Button(this).apply { text = getString(R.string.send_gcode) }
+        val send = actionButton(getString(R.string.send_gcode), accent = true)
         send.setOnClickListener { sendToPrinter() }
         root.addView(send)
 
-        val printerState = Button(this).apply { text = getString(R.string.printer_status) }
+        val printerState = actionButton(getString(R.string.printer_status))
         printerState.setOnClickListener { withPrinterClient { it.status() } }
         root.addView(printerState)
 
@@ -516,7 +500,7 @@ class MainActivity : Activity() {
         }
         root.addView(layerPreview)
 
-        val previewButton = Button(this).apply { text = getString(R.string.preview_gcode) }
+        val previewButton = actionButton(getString(R.string.preview_gcode), accent = true)
         previewButton.setOnClickListener { openGcodePreview() }
         root.addView(previewButton)
 
@@ -587,7 +571,17 @@ class MainActivity : Activity() {
         this.text = text
         textSize = size
         setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.rgb(30, 90, 80))
         setPadding(0, 16, 0, 12)
+    }
+
+    private fun actionButton(text: String, accent: Boolean = false): Button = Button(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        setBackgroundResource(if (accent) R.drawable.button_accent else R.drawable.button_primary)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).also { it.topMargin = 6; it.bottomMargin = 6 }
     }
 
     private fun numberField(parent: LinearLayout, label: String, value: String): EditText {
@@ -623,10 +617,10 @@ class MainActivity : Activity() {
                 if (index != null) spinner.setSelection(index)
             }
         }
-        profileHint.text = if (profile.file == null) {
-            getString(R.string.profile_builtin_hint)
-        } else {
-            getString(R.string.profile_file_hint, profile.file.name, profile.settings.size)
+        profileHint.text = when {
+            profile.file == null -> getString(R.string.profile_builtin_hint)
+            profile.settings.isEmpty() -> getString(R.string.profile_empty_hint)
+            else -> getString(R.string.profile_file_hint, profile.file.name, profile.settings.size)
         }
         saveUiState()
     }
