@@ -749,7 +749,7 @@ class MainActivity : Activity() {
 
         page.addView(TextView(this).apply { text = getString(R.string.start_gcode); textSize = 13f })
         val startGcode = EditText(this).apply {
-            setText(pref("machine.start_gcode", "G28 ;Home\nG90 ; absolute"))
+            setText(pref("machine.start_gcode", ""))
             minLines = 3
             maxLines = 4
         }
@@ -757,7 +757,7 @@ class MainActivity : Activity() {
         machineFields["start_gcode"] = startGcode
         page.addView(TextView(this).apply { text = getString(R.string.end_gcode); textSize = 13f })
         val endGcode = EditText(this).apply {
-            setText(pref("machine.end_gcode", "M104 S0\nM140 S0\nG28 X0 Y0"))
+            setText(pref("machine.end_gcode", ""))
             minLines = 3
             maxLines = 4
         }
@@ -1047,8 +1047,14 @@ class MainActivity : Activity() {
         result["machine_center_is_zero"] =
             if (machineChecks["center"]?.isChecked == true) "true" else "false"
         machineSpinners["flavor"]?.selectedItem?.toString()?.let { result["machine_gcode_flavor"] = it }
-        machine("start_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_start_gcode"] = it }
-        machine("end_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_end_gcode"] = it }
+        val oldStart = "G28 ;Home\nG90 ; absolute"
+        val oldEnd = "M104 S0\nM140 S0\nG28 X0 Y0"
+        machine("start_gcode").takeIf { it.isNotEmpty() && it != oldStart }
+            ?.let { result["machine_start_gcode"] = it }
+        machine("end_gcode").takeIf { it.isNotEmpty() && it != oldEnd }
+            ?.let { result["machine_end_gcode"] = it }
+        result["material_print_temperature_layer_0"] = result["material_print_temperature"] ?: "205"
+        result["material_bed_temperature_layer_0"] = result["material_bed_temperature"] ?: "60"
         return result
     }
 
