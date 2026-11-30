@@ -14,21 +14,17 @@ import kotlin.math.min
 
 data class TmfVertex(val x: Float, val y: Float, val z: Float)
 data class TmfTriangle(val a: Int, val b: Int, val c: Int)
-data class TmfItem(
-    val objectId: String,
-    val scale: Float,
-    val dx: Float,
-    val dy: Float,
-    val dz: Float
-)
+data class TmfItem(val objectId: String, val transform: FloatArray?)
 
 class TmfObject {
     val vertices = ArrayList<TmfVertex>()
     val triangles = ArrayList<TmfTriangle>()
 }
 
-/** Minimal 3MF (ZIP + 3D/3dmodel.model) reader for the model preview and slicer. */
+/** Minimal 3MF reader: main model, external object models and build transforms. */
 object ThreeMfParser {
+    private const val EXTERNAL_KEY = "__external__"
+
     fun is3mf(file: File): Boolean {
         if (file.extension.equals("3mf", ignoreCase = true)) return true
         if (file.length() < 4) return false
@@ -38,22 +34,91 @@ object ThreeMfParser {
     }
 
     fun parse(file: File): MeshPreview {
-        val modelXml = readZipEntry(file, "3D/3dmodel.model")
+        val entries = readZip(file)
+        val mainXml = entries["3D/3dmodel.model"]
             ?: throw IllegalArgumentException("3MF: 3D/3dmodel.model not found")
         val objects = HashMap<String, TmfObject>()
         val items = ArrayList<TmfItem>()
 
+        parseXml(mainXml, objects, items, collectItems = true)
+        // Many slicers store the actual mesh in external object_*.model files.
+        entries.forEach { (name, xml) ->
+            if (name.contains("3D/Objects/") && name.endsWith(".model", ignoreCase = true)) {
+                val external = HashMap<String, TmfObject>()
+                parseXml(xml, external, items, collectItems = false)
+                val combined = objects.getOrPut(EXTERNAL_KEY) { TmfObject() }
+                external.values.forEach { obj ->
+                    val offset = combined.vertices.size
+                    combined.vertices.addAll(obj.vertices)
+                    obj.triangles.forEach {
+                        combined.triangles.add(
+                            TmfTriangle(it.a + offset, it.b + offset, it.c + offset)
+                        )
+                    }
+                }
+            }
+        }
+
+        // If a build item references an object without a mesh, use the external mesh.
+        val selected = if (items.isEmpty()) {
+            objects.keys.map { TmfItem(it, identity()) }
+        } else {
+            items.map { item ->
+                if (objects[item.objectId]?.triangles?.isEmpty() != false &&
+                    objects[EXTERNAL_KEY]?.triangles?.isNotEmpty() == true
+                ) item.copy(objectId = EXTERNAL_KEY) else item
+            }
+        }
+
+        val out = ArrayList<Float>(selected.size * 9)
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        for (item in selected) {
+            val obj = objects[item.objectId] ?: continue
+            val m = item.transform ?: identity()
+            fun point(index: Int): TmfVertex {
+                val v = obj.vertices.getOrNull(index) ?: TmfVertex(0f, 0f, 0f)
+                return TmfVertex(
+                    m[0] * v.x + m[1] * v.y + m[2] * v.z + m[9],
+                    m[3] * v.x + m[4] * v.y + m[5] * v.z + m[10],
+                    m[6] * v.x + m[7] * v.y + m[8] * v.z + m[11]
+                )
+            }
+            for (t in obj.triangles) {
+                for (v in listOf(point(t.a), point(t.b), point(t.c))) {
+                    out.add(v.x); out.add(v.y); out.add(v.z)
+                    minX = min(minX, v.x); maxX = max(maxX, v.x)
+                    minY = min(minY, v.y); maxY = max(maxY, v.y)
+                    minZ = min(minZ, v.z); maxZ = max(maxZ, v.z)
+                }
+            }
+        }
+        if (out.isEmpty()) throw IllegalArgumentException("3MF: no triangles found")
+        return MeshPreview(
+            FloatArray(out.size) { out[it] },
+            floatArrayOf(minX, minY, minZ),
+            floatArrayOf(maxX, maxY, maxZ)
+        )
+    }
+
+    private fun identity(): FloatArray =
+        floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f)
+
+    private fun parseXml(
+        xml: String,
+        objects: HashMap<String, TmfObject>,
+        items: ArrayList<TmfItem>,
+        collectItems: Boolean
+    ) {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
-        parser.setInput(StringReader(modelXml))
+        parser.setInput(StringReader(xml))
         var current: TmfObject? = null
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             if (event == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "object" -> {
-                        val id = parser.attr("id") ?: ""
-                        current = objects.getOrPut(id) { TmfObject() }
-                    }
+                    "object" -> current = objects.getOrPut(parser.attr("id") ?: "") { TmfObject() }
                     "vertex" -> current?.let {
                         it.vertices.add(
                             TmfVertex(
@@ -72,73 +137,39 @@ object ThreeMfParser {
                             )
                         )
                     }
-                    "item" -> items.add(
-                        TmfItem(
-                            parser.attr("objectid") ?: "",
-                            parser.attr("scale")?.toFloatOrNull() ?: 1f,
-                            parser.attr("x")?.toFloatOrNull() ?: 0f,
-                            parser.attr("y")?.toFloatOrNull() ?: 0f,
-                            parser.attr("z")?.toFloatOrNull() ?: 0f
+                    "item" -> if (collectItems) {
+                        val transform = parser.attr("transform")
+                            ?.split(Regex("\\s+"))?.mapNotNull { it.toFloatOrNull() }
+                        items.add(
+                            TmfItem(
+                                parser.attr("objectid") ?: "",
+                                if (transform?.size == 12) FloatArray(12) { transform[it] } else identity()
+                            )
                         )
-                    )
+                    }
                 }
             } else if (event == XmlPullParser.END_TAG && parser.name == "object") {
                 current = null
             }
             event = parser.next()
         }
-
-        val selected = if (items.isEmpty()) objects.keys.map { TmfItem(it, 1f, 0f, 0f, 0f) }
-        else items
-        val out = ArrayList<Float>(selected.size * 9)
-        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-        for (item in selected) {
-            val obj = objects[item.objectId] ?: continue
-            fun point(index: Int): TmfVertex {
-                val v = obj.vertices.getOrNull(index) ?: TmfVertex(0f, 0f, 0f)
-                return TmfVertex(
-                    v.x * item.scale + item.dx,
-                    v.y * item.scale + item.dy,
-                    v.z * item.scale + item.dz
-                )
-            }
-            for (t in obj.triangles) {
-                val a = point(t.a); val b = point(t.b); val c = point(t.c)
-                for (v in listOf(a, b, c)) {
-                    out.add(v.x); out.add(v.y); out.add(v.z)
-                    minX = min(minX, v.x); maxX = max(maxX, v.x)
-                    minY = min(minY, v.y); maxY = max(maxY, v.y)
-                    minZ = min(minZ, v.z); maxZ = max(maxZ, v.z)
-                }
-            }
-        }
-        if (out.isEmpty()) throw IllegalArgumentException("3MF: no triangles found")
-        return MeshPreview(
-            FloatArray(out.size) { out[it] },
-            floatArrayOf(minX, minY, minZ),
-            floatArrayOf(maxX, maxY, maxZ)
-        )
     }
 
     /** CuraEngine reads meshes from STL, so convert the 3MF result before slicing. */
     fun writeStl(mesh: MeshPreview, output: File) {
         val data = ByteArrayOutputStream()
         data.write(ByteArray(80))
-        val count = mesh.triangleCount
-        val header = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(count).array()
-        data.write(header)
+        data.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(mesh.triangleCount).array())
         val t = mesh.triangles
         var i = 0
         while (i < t.size) {
             val ux = t[i + 3] - t[i]; val uy = t[i + 4] - t[i + 1]; val uz = t[i + 5] - t[i + 2]
             val vx = t[i + 6] - t[i]; val vy = t[i + 7] - t[i + 1]; val vz = t[i + 8] - t[i + 2]
-            val nx = uy * vz - uz * vy
-            val ny = uz * vx - ux * vz
-            val nz = ux * vy - uy * vx
             val buffer = ByteBuffer.allocate(50).order(ByteOrder.LITTLE_ENDIAN)
-            buffer.putFloat(nx); buffer.putFloat(ny); buffer.putFloat(nz)
+            buffer.putFloat(uy * vz - uz * vy)
+            buffer.putFloat(uz * vx - ux * vz)
+            buffer.putFloat(ux * vy - uy * vx)
             for (j in 0..8) buffer.putFloat(t[i + j])
             buffer.putShort(0)
             data.write(buffer.array())
@@ -154,18 +185,19 @@ object ThreeMfParser {
         return null
     }
 
-    private fun readZipEntry(file: File, suffix: String): String? {
+    private fun readZip(file: File): Map<String, String> {
+        val result = HashMap<String, String>()
         ZipInputStream(file.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                if (entry.name.endsWith(suffix, ignoreCase = true)) {
+                if (!entry.isDirectory && entry.name.endsWith(".model", ignoreCase = true)) {
                     val out = ByteArrayOutputStream()
                     zip.copyTo(out)
-                    return String(out.toByteArray(), Charsets.UTF_8)
+                    result[entry.name] = String(out.toByteArray(), Charsets.UTF_8)
                 }
                 entry = zip.nextEntry
             }
         }
-        return null
+        return result
     }
 }
