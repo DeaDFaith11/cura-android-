@@ -14,7 +14,7 @@ data class MeshPreview(
 }
 
 object StlParser {
-    private const val MAX_TRIANGLES = 24000
+    private const val MAX_TRIANGLES = 150000
 
     fun parse(file: File): MeshPreview {
         val bytes = file.readBytes()

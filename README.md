@@ -1,5 +1,10 @@
 # Cura Mobile (Android)
 
+> Three desktop-Cura-style stages: **Prepare** (STL model on the build plate,
+> profiles), **Preview** (slicing settings, sliced wireframe, layer slider, send
+> to printer) and **Monitor** (printer connection and status). Switch with the tabs
+> or a horizontal swipe.
+
 A native Android slicer powered by the real **CuraEngine** through JNI.
 This is not a port of the Cura desktop GUI — it is a mobile frontend around the
 same slicing engine.
@@ -7,7 +12,8 @@ same slicing engine.
 ## Features
 
 * Pick an STL file with the system file picker.
-* 3D model preview with rotation enabled by a dedicated button (so the page still scrolls normally).
+* 3D model preview with orbit rotation, pinch zoom and an XYZ move gizmo; up to
+  150 000 STL triangles are kept so detailed models do not lose geometry.
 * Basic print settings: layer height, infill, walls, temperatures, speed.
 * Slicing in a background thread using CuraEngine.
 * G-code statistics (size, layer count, estimated time from `;TIME:`).

@@ -236,7 +236,7 @@ class GcodePreviewView(context: Context) : View(context) {
         val cx = (model.minX + model.maxX) / 2f
         val cy = (model.minY + model.maxY) / 2f
         val span = max(model.maxX - model.minX, model.maxY - model.minY).coerceAtLeast(1f)
-        val scale = min(width, height) * 0.36f / (span / 2f) * zoom
+        val scale = min(width, height) * 0.48f / (span / 2f) * zoom
         val cosY = cos(yaw); val sinY = sin(yaw)
         val cosP = cos(pitch); val sinP = sin(pitch)
 
@@ -244,9 +244,9 @@ class GcodePreviewView(context: Context) : View(context) {
             val ax = x - cx
             val ay = y - cy
             val rx = ax * cosY - ay * sinY
-            val ry = ax * sinY + ay * cosY
-            val sy = (z - model.minZ) * cosP - ry * sinP
-            return width / 2f + rx * scale to height * 0.62f - sy * scale
+            val depth = ax * sinY + ay * cosY
+            val sy = -(z - model.minZ) * cosP - depth * sinP
+            return width / 2f + rx * scale to height * 0.62f + sy * scale
         }
 
         // Bed grid at z = minZ.

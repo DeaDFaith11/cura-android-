@@ -64,7 +64,7 @@
     <string name="slicing">Slicing… this may take a few minutes</string>
     <string name="engine">Engine: %1$s\nSelect an STL file and tap Slice.</string>
     <string name="preparing">Preparing…</string>
-    <string name="slice_done">Done: %1$d KB G-code, layers: %2$d%3$s</string>
+    <string name="slice_done">Done: %1$d KB G-code%2$s</string>
     <string name="time_suffix">, time ~%1$d min</string>
     <string name="slice_failed">Slicing failed — see logcat for details</string>
     <string name="slice_error">Error: %1$s</string>
@@ -96,6 +96,18 @@
     <string name="preview_supports">Supports</string>
     <string name="wireframe">Wireframe</string>
     <string name="profile_empty_hint">No explicit values in file — keeping current ones</string>
+    <string name="tab_prepare">Prepare</string>
+    <string name="tab_preview">Preview</string>
+    <string name="tab_monitor">Print</string>
+    <string name="tool_move">Move model</string>
+    <string name="tool_rotate">Rotate view</string>
+    <string name="reset_position">Reset position</string>
+    <string name="setup_title">Printer setup</string>
+    <string name="setup_message">Enter build plate size and print height</string>
+    <string name="setup_width">Build plate width, mm</string>
+    <string name="setup_depth">Build plate depth, mm</string>
+    <string name="setup_height">Print height, mm</string>
+    <string name="object_info">Object: %1$s\nSize: %2$.1f × %3$.1f × %4$.1f mm\nPosition: X %5$.1f · Y %6$.1f · Z %7$.1f</string>
     <string name="preview_counts">Layers: %1$d · segments: %2$d · supports: %3$d · skirt: %4$d</string>
     <string name="preview_no_supports">No supports generated — the model has no overhangs or they are disabled</string>
     <string name="rotate_model">Rotate model</string>

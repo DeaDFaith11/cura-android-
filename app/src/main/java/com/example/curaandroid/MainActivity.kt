@@ -11,11 +11,13 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -23,15 +25,17 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 
 data class ExpertField(
     val key: String,
@@ -44,28 +48,43 @@ data class ExpertField(
 class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
-    private lateinit var modelInfo: TextView
-    private lateinit var status: TextView
-    private lateinit var stats: TextView
-    private lateinit var stageText: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var modelPreview: StlPreviewView
-    private lateinit var layerPreview: LayerPreviewView
-    private lateinit var layerSeek: SeekBar
-    private lateinit var sliceButton: Button
-
-    private lateinit var profileSpinner: Spinner
-    private lateinit var profileAdapter: ArrayAdapter<String>
-    private lateinit var profileHint: TextView
-    private lateinit var expertButton: Button
-    private lateinit var expertPanel: LinearLayout
-
     private var profiles: MutableList<CuraProfile> = mutableListOf()
     private var activeProfile: CuraProfile = ProfileManager.builtIn()
     private var suppressProfileListener = false
+
     private val settingsFields = LinkedHashMap<String, EditText>()
     private val expertFields = LinkedHashMap<String, EditText>()
     private val expertSpinners = LinkedHashMap<String, Spinner>()
+
+    private var modelFile: File? = null
+    private var gcodeFile: File? = null
+    private var autoPrint = false
+    private var lastStage = "start"
+    private var activeTab = 0
+
+    private lateinit var tabButtons: Array<Button>
+    private lateinit var tabContainer: FrameLayout
+    private lateinit var prepareTab: ScrollView
+    private lateinit var previewTab: ScrollView
+    private lateinit var monitorTab: ScrollView
+
+    private lateinit var modelInfo: TextView
+    private lateinit var objectInfo: TextView
+    private var currentMesh: MeshPreview? = null
+    private lateinit var modelPreview: StlPreviewView
+    private lateinit var profileSpinner: Spinner
+    private lateinit var profileAdapter: ArrayAdapter<String>
+    private lateinit var profileHint: TextView
+
+    private lateinit var progressBar: ProgressBar
+    private lateinit var stageText: TextView
+    private lateinit var status: TextView
+    private lateinit var stats: TextView
+    private lateinit var sliceButton: Button
+
+    private lateinit var gcodePreview: GcodePreviewView
+    private lateinit var previewLayerSeek: SeekBar
+    private lateinit var previewInfo: TextView
 
     private lateinit var printerTypeSpinner: Spinner
     private lateinit var printerUrl: EditText
@@ -73,11 +92,6 @@ class MainActivity : Activity() {
     private lateinit var remoteName: EditText
     private lateinit var startPrintCheck: CheckBox
     private lateinit var printerStatus: TextView
-
-    private var modelFile: File? = null
-    private var gcodeFile: File? = null
-    private var autoPrint = false
-    private var lastStage = "start"
 
     private val expertDefinitions = listOf(
         ExpertField("layer_height_0", R.string.expert_initial_layer, "0.2", true),
@@ -121,25 +135,11 @@ class MainActivity : Activity() {
         profiles = ProfileManager.load(File(filesDir, "profiles")).toMutableList()
         activeProfile = profiles.first()
         setContentView(buildUi())
+        applyBedSize()
+        if (!prefs.getBoolean("setup_done", false)) showPrinterSetup()
         restoreLastProfile()
-
-        // Restore the last model/G-code so previews still work after a restart.
-        val cachedModel = File(filesDir, "model.stl")
-        if (cachedModel.exists() && cachedModel.length() > 0) {
-            modelFile = cachedModel
-            modelInfo.text = getString(R.string.model_loaded, cachedModel.name)
-            try {
-                modelPreview.setMesh(StlParser.parse(cachedModel))
-            } catch (_: Exception) {
-                // A broken cached mesh must not prevent startup.
-            }
-        }
-        val cachedGcode = File(filesDir, "output.gcode")
-        if (cachedGcode.exists() && cachedGcode.length() > 0) gcodeFile = cachedGcode
-
-        status.text = getString(R.string.engine, safeEngineVersion())
-
-        // Debug/test hooks used from adb; ignored during normal use.
+        restoreCachedFiles()
+        status.text = getString(R.string.engine, getString(R.string.engine_version))
         handleExtras(intent)
     }
 
@@ -171,15 +171,102 @@ class MainActivity : Activity() {
                 modelFile = file
                 modelInfo.text = getString(R.string.model_loaded, file.name)
                 try {
-                    modelPreview.setMesh(StlParser.parse(file))
+                    currentMesh = StlParser.parse(file)
+                    modelPreview.setMesh(currentMesh)
+                    currentMesh?.let { updateObjectInfo(it) }
                     startSlice()
                 } catch (e: Exception) {
                     status.text = getString(R.string.error_read_model, e.message ?: "")
                 }
             }
         }
-        // Prevent stale adb extras from firing again on a later intent delivery.
         source.replaceExtras(Bundle())
+    }
+
+    private fun bedWidth() = pref("printer.width", "220").toFloatOrNull() ?: 220f
+    private fun bedDepth() = pref("printer.depth", "220").toFloatOrNull() ?: 220f
+    private fun bedHeight() = pref("printer.height", "250").toFloatOrNull() ?: 250f
+
+    private fun applyBedSize() {
+        modelPreview.bedWidth = bedWidth()
+        modelPreview.bedDepth = bedDepth()
+        modelPreview.bedHeight = bedHeight()
+        modelPreview.invalidate()
+    }
+
+    private fun showPrinterSetup() {
+        val w = EditText(this).apply { setText(pref("printer.width", "220")); inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val d = EditText(this).apply { setText(pref("printer.depth", "220")); inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val h = EditText(this).apply { setText(pref("printer.height", "250")); inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 16, 40, 8)
+            addView(TextView(this@MainActivity).apply { text = getString(R.string.setup_width) })
+            addView(w)
+            addView(TextView(this@MainActivity).apply { text = getString(R.string.setup_depth) })
+            addView(d)
+            addView(TextView(this@MainActivity).apply { text = getString(R.string.setup_height) })
+            addView(h)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.setup_title))
+            .setMessage(getString(R.string.setup_message))
+            .setView(panel)
+            .setPositiveButton(getString(R.string.save)) { _, _ ->
+                prefs.edit()
+                    .putString("printer.width", w.text.toString().ifEmpty { "220" })
+                    .putString("printer.depth", d.text.toString().ifEmpty { "220" })
+                    .putString("printer.height", h.text.toString().ifEmpty { "250" })
+                    .putBoolean("setup_done", true)
+                    .apply()
+                applyBedSize()
+            }
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+    }
+
+    private fun updateObjectInfo(mesh: MeshPreview) {
+        objectInfo.text = getString(
+            R.string.object_info,
+            modelFile?.name ?: "model.stl",
+            mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2],
+            modelPreview.offsetX, modelPreview.offsetY, modelPreview.offsetZ
+        )
+    }
+
+    private fun restoreCachedFiles() {
+        val cachedModel = File(filesDir, "model.stl")
+        if (cachedModel.exists() && cachedModel.length() > 0) {
+            modelFile = cachedModel
+            modelInfo.text = getString(R.string.model_loaded, cachedModel.name)
+            try {
+                currentMesh = StlParser.parse(cachedModel)
+                modelPreview.setMesh(currentMesh)
+                currentMesh?.let { updateObjectInfo(it) }
+            } catch (_: Exception) {
+            }
+        }
+        val cachedGcode = File(filesDir, "output.gcode")
+        if (cachedGcode.exists() && cachedGcode.length() > 0) {
+            gcodeFile = cachedGcode
+            loadGcodePreviews(cachedGcode)
+        }
+    }
+
+    private fun loadGcodePreviews(file: File) {
+        Thread {
+            val data = GcodeParser.parse(file)
+            runOnUiThread {
+                gcodePreview.setData(data)
+                previewLayerSeek.max = (data.layers - 1).coerceAtLeast(0)
+                previewLayerSeek.progress = previewLayerSeek.max
+                val supports = data.colors.count { it == PreviewColors.SUPPORT }
+                val skirt = data.colors.count { it == PreviewColors.SKIRT }
+                previewInfo.text = getString(
+                    R.string.preview_counts, data.layers, data.colors.size, supports, skirt
+                )
+            }
+        }.start()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -202,10 +289,13 @@ class MainActivity : Activity() {
             gcodeFile = null
             modelInfo.text = getString(R.string.model_loaded, name)
             status.text = getString(R.string.model_loaded, name)
-            modelPreview.setMesh(StlParser.parse(target))
+            currentMesh = StlParser.parse(target)
+            modelPreview.setMesh(currentMesh)
+            modelPreview.setSupportOverlay(null)
+            currentMesh?.let { updateObjectInfo(it) }
+            gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
+                0f, 1f, 0f, 1f, 0f, 1f))
             stats.text = ""
-            layerSeek.max = 0
-            layerPreview.showLayer(-1)
         } catch (e: Exception) {
             status.text = getString(R.string.error_read_model, e.message ?: "")
         }
@@ -224,159 +314,231 @@ class MainActivity : Activity() {
             val index = ProfileManager.load(File(filesDir, "profiles"))
                 .indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
             refreshProfiles(index.coerceAtLeast(0))
-            status.text = getString(
-                R.string.profile_imported, profile.name, profile.settings.size
-            )
+            status.text = getString(R.string.profile_imported, profile.name, profile.settings.size)
         } catch (e: Exception) {
             status.text = getString(R.string.profile_import_error, e.message ?: "")
         }
     }
 
-    private fun saveAsProfile() {
-        val input = EditText(this).apply { hint = getString(R.string.profile_name_hint) }
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.save_profile))
-            .setView(input)
-            .setPositiveButton(getString(R.string.save)) { _, _ ->
-                val name = input.text?.toString()?.trim().orEmpty()
-                if (name.isEmpty()) {
-                    toast(getString(R.string.profile_name_hint))
-                    return@setPositiveButton
-                }
-                try {
-                    val profile = ProfileManager.save(
-                        File(filesDir, "profiles"), name, collectSettingsMap()
-                    )
-                    val index = ProfileManager.load(File(filesDir, "profiles"))
-                        .indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
-                    refreshProfiles(index.coerceAtLeast(0))
-                    status.text = getString(R.string.profile_saved_local, profile.name)
-                } catch (e: Exception) {
-                    status.text = getString(R.string.profile_import_error, e.message ?: "")
-                }
-            }
-            .setNegativeButton(getString(R.string.cancel), null)
-            .show()
-    }
-
-    private fun deleteSelectedProfile() {
-        val profile = profiles.getOrNull(profileSpinner.selectedItemPosition)
-        if (profile == null || profile.file == null) {
-            toast(getString(R.string.cannot_delete_default))
-            return
-        }
-        val deleted = profile.name
-        try {
-            profile.file.delete()
-            refreshProfiles(0)
-            status.text = getString(R.string.profile_deleted, deleted)
-        } catch (e: Exception) {
-            status.text = getString(R.string.profile_import_error, e.message ?: "")
-        }
-    }
-
-    private fun safeEngineVersion(): String = getString(R.string.engine_version)
-
-    private fun buildUi(): ScrollView {
+    private fun buildUi(): View {
         val statusBarHeight = resources.getIdentifier("status_bar_height", "dimen", "android")
-            .takeIf { it > 0 }
-            ?.let { resources.getDimensionPixelSize(it) }
-            ?: 0
+            .takeIf { it > 0 }?.let { resources.getDimensionPixelSize(it) } ?: 0
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.app_background)
-            setPadding(32, 32 + statusBarHeight, 32, 48)
+            setPadding(0, statusBarHeight, 0, 0)
         }
-        root.addView(title(getString(R.string.title)))
+        root.addView(title(getString(R.string.title), 17f).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(16, 27, 61))
+            setPadding(24, 12, 24, 8)
+        })
 
+        tabButtons = arrayOf(
+            tabButton(getString(R.string.tab_prepare)),
+            tabButton(getString(R.string.tab_preview)),
+            tabButton(getString(R.string.tab_monitor))
+        )
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.rgb(16, 27, 61))
+            setPadding(16, 0, 16, 8)
+        }
+        tabButtons.forEachIndexed { index, button ->
+            button.setOnClickListener { selectTab(index) }
+            tabs.addView(button)
+        }
+        root.addView(tabs)
+
+        prepareTab = buildPrepareTab()
+        previewTab = buildPreviewTab()
+        monitorTab = buildMonitorTab()
+
+        tabContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            addView(prepareTab)
+            addView(previewTab)
+            addView(monitorTab)
+        }
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (abs(dx) > 100 && abs(dx) > abs(dy) * 1.5f) {
+                    val next = if (dx < 0) (activeTab + 1).coerceAtMost(2)
+                    else (activeTab - 1).coerceAtLeast(0)
+                    selectTab(next)
+                    return true
+                }
+                return false
+            }
+        })
+        tabContainer.setOnTouchListener { _, event -> gesture.onTouchEvent(event) }
+        root.addView(tabContainer)
+        selectTab(0)
+        return root
+    }
+
+    private fun twoButtons(left: Button, right: Button): LinearLayout {
+        left.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        right.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(left)
+            addView(right)
+        }
+    }
+
+    private fun tabButton(text: String): Button = Button(this).apply {
+        this.text = text
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        setTextColor(Color.WHITE)
+        textSize = 13f
+        setBackgroundResource(R.drawable.tab_inactive)
+    }
+
+    private fun selectTab(index: Int) {
+        activeTab = index
+        prepareTab.visibility = if (index == 0) View.VISIBLE else View.GONE
+        previewTab.visibility = if (index == 1) View.VISIBLE else View.GONE
+        monitorTab.visibility = if (index == 2) View.VISIBLE else View.GONE
+        tabButtons.forEachIndexed { i, button ->
+            button.setBackgroundResource(
+                if (i == index) R.drawable.tab_active else R.drawable.tab_inactive
+            )
+            button.setTextColor(if (i == index) Color.rgb(16, 27, 61) else Color.WHITE)
+        }
+        saveUiState()
+    }
+
+    private fun buildPrepareTab(): ScrollView {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 40)
+        }
         val pick = actionButton(getString(R.string.select_model))
         pick.setOnClickListener { launchPicker("*/*", REQUEST_PICK_MODEL, getString(R.string.pick_stl)) }
-        root.addView(pick)
+        page.addView(pick)
 
-        modelInfo = TextView(this).apply { text = getString(R.string.model_none); textSize = 15f }
-        root.addView(modelInfo)
+        modelInfo = TextView(this).apply { text = getString(R.string.model_none); textSize = 14f }
+        page.addView(modelInfo)
 
         modelPreview = StlPreviewView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 380)
-                .also { it.topMargin = 12; it.bottomMargin = 12 }
-            setBackgroundColor(Color.rgb(238, 244, 250))
-            rotationEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 540
+            ).also { it.topMargin = 8; it.bottomMargin = 8 }
+            setBackgroundColor(Color.rgb(236, 244, 246))
         }
-        root.addView(modelPreview)
+        page.addView(modelPreview)
 
-        // ---- Profiles ----
-        root.addView(title(getString(R.string.profile_title), 17f))
+        val tools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 4, 0, 4)
+        }
+        val moveTool = actionButton(getString(R.string.tool_move))
+        val rotateTool = actionButton(getString(R.string.tool_rotate))
+        val resetPos = actionButton(getString(R.string.reset_position))
+        fun selectTool(move: Boolean) {
+            modelPreview.moveMode = move
+            modelPreview.invalidate()
+            moveTool.setBackgroundResource(if (move) R.drawable.button_accent else R.drawable.button_primary)
+            rotateTool.setBackgroundResource(if (!move) R.drawable.button_accent else R.drawable.button_primary)
+        }
+        moveTool.setOnClickListener { selectTool(true) }
+        rotateTool.setOnClickListener { selectTool(false) }
+        resetPos.setOnClickListener { modelPreview.resetView() }
+        listOf(moveTool, rotateTool, resetPos).forEach { button ->
+            button.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            tools.addView(button)
+        }
+        page.addView(tools)
+
+        objectInfo = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(60, 70, 80))
+            setPadding(8, 8, 8, 8)
+            setBackgroundColor(Color.rgb(245, 248, 250))
+        }
+        page.addView(objectInfo)
+        objectInfo.postDelayed(object : Runnable {
+            override fun run() {
+                currentMesh?.let { updateObjectInfo(it) }
+                objectInfo.postDelayed(this, 400)
+            }
+        }, 400)
+        selectTool(false)
+
+        page.addView(title(getString(R.string.profile_title), 16f))
         profileAdapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_item, profiles.map { it.name }
         ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         profileSpinner = Spinner(this).apply { adapter = profileAdapter }
-        root.addView(profileSpinner)
-
-        profileHint = TextView(this).apply { textSize = 13f }
-        root.addView(profileHint)
+        page.addView(profileSpinner)
+        profileHint = TextView(this).apply { textSize = 12f }
+        page.addView(profileHint)
 
         val importProfile = actionButton(getString(R.string.import_profile))
-        importProfile.setOnClickListener {
-            launchPicker("*/*", REQUEST_PICK_PROFILE, getString(R.string.pick_profile))
-        }
-        root.addView(importProfile)
-
+        importProfile.setOnClickListener { launchPicker("*/*", REQUEST_PICK_PROFILE, getString(R.string.pick_profile)) }
+        page.addView(importProfile)
         val exportProfile = actionButton(getString(R.string.export_profile))
         exportProfile.setOnClickListener {
             try {
-                val json = ProfileManager.exportJson("Cura Mobile", collectSettingsMap())
-                saveTextToDownloads("cura-mobile-profile.json", "application/json", json)
+                saveTextToDownloads("cura-mobile-profile.json", "application/json",
+                    ProfileManager.exportJson("Cura Mobile", collectSettingsMap()))
                 toast(getString(R.string.profile_saved))
             } catch (e: Exception) {
                 toast(getString(R.string.profile_export_error, e.message ?: ""))
             }
         }
-        root.addView(exportProfile)
-
+        page.addView(exportProfile)
         val saveNew = actionButton(getString(R.string.save_profile))
         saveNew.setOnClickListener { saveAsProfile() }
-        root.addView(saveNew)
-
+        page.addView(saveNew)
         val delete = actionButton(getString(R.string.delete_profile))
         delete.setOnClickListener { deleteSelectedProfile() }
-        root.addView(delete)
+        page.addView(delete)
 
-        // ---- Basic settings ----
-        root.addView(title(getString(R.string.settings_title), 17f))
-        settingsFields["layer_height"] =
-            numberField(root, getString(R.string.layer_height), pref("set.layer_height", "0.2"))
-        settingsFields["infill_sparse_density"] =
-            numberField(root, getString(R.string.infill), pref("set.infill_sparse_density", "20"))
-        settingsFields["wall_line_count"] =
-            numberField(root, getString(R.string.walls), pref("set.wall_line_count", "2"))
-        settingsFields["material_print_temperature"] =
-            numberField(root, getString(R.string.nozzle_temp), pref("set.material_print_temperature", "205"))
-        settingsFields["material_bed_temperature"] =
-            numberField(root, getString(R.string.bed_temp), pref("set.material_bed_temperature", "60"))
-        settingsFields["speed_print"] =
-            numberField(root, getString(R.string.speed), pref("set.speed_print", "60"))
+        val settingsButton = actionButton(getString(R.string.settings_title))
+        page.addView(settingsButton)
 
-        expertButton = actionButton(getString(R.string.expert_mode))
-        expertButton.setOnClickListener {
-            val show = expertPanel.visibility != View.VISIBLE
-            expertPanel.visibility = if (show) View.VISIBLE else View.GONE
-            expertButton.isSelected = show
-            prefs.edit().putBoolean("expert", show).apply()
+        profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (suppressProfileListener) return
+                if (pos in profiles.indices) {
+                    applyProfile(profiles[pos])
+                    saveLastProfile(profiles[pos])
+                }
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        root.addView(expertButton)
 
-        expertPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val settingsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.rgb(255, 255, 255))
+            setPadding(16, 12, 16, 16)
+        }
+        settingsFields["layer_height"] = numberField(settingsPanel, getString(R.string.layer_height), pref("set.layer_height", "0.2"))
+        settingsFields["infill_sparse_density"] = numberField(settingsPanel, getString(R.string.infill), pref("set.infill_sparse_density", "20"))
+        settingsFields["wall_line_count"] = numberField(settingsPanel, getString(R.string.walls), pref("set.wall_line_count", "2"))
+        settingsFields["material_print_temperature"] = numberField(settingsPanel, getString(R.string.nozzle_temp), pref("set.material_print_temperature", "205"))
+        settingsFields["material_bed_temperature"] = numberField(settingsPanel, getString(R.string.bed_temp), pref("set.material_bed_temperature", "60"))
+        settingsFields["speed_print"] = numberField(settingsPanel, getString(R.string.speed), pref("set.speed_print", "60"))
+
+        val expertButton = actionButton(getString(R.string.expert_mode))
+        val expertPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         expertDefinitions.forEach { field ->
             val label = getString(field.labelRes)
             val value = pref("exp.${field.key}", field.default)
             if (field.options != null) {
-                expertPanel.addView(TextView(this).apply { text = label; textSize = 14f })
+                expertPanel.addView(TextView(this).apply { text = label; textSize = 13f })
                 val spinner = Spinner(this).apply {
-                    adapter = ArrayAdapter(
-                        this@MainActivity,
-                        android.R.layout.simple_spinner_item,
-                        field.options
-                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                        field.options).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                     val saved = field.options.indexOf(value)
                     if (saved >= 0) setSelection(saved)
                 }
@@ -392,166 +554,149 @@ class MainActivity : Activity() {
                 expertFields[field.key] = edit
             }
         }
-        root.addView(expertPanel)
         val expertVisible = prefs.getBoolean("expert", false)
         expertPanel.visibility = if (expertVisible) View.VISIBLE else View.GONE
-        expertButton.isSelected = expertVisible
-
-        profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (suppressProfileListener) return
-                if (position in profiles.indices) {
-                    applyProfile(profiles[position])
-                    saveLastProfile(profiles[position])
-                }
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        expertButton.setOnClickListener {
+            val show = expertPanel.visibility != View.VISIBLE
+            expertPanel.visibility = if (show) View.VISIBLE else View.GONE
+            prefs.edit().putBoolean("expert", show).apply()
         }
+        settingsPanel.addView(expertButton)
+        settingsPanel.addView(expertPanel)
+        settingsButton.setOnClickListener {
+            settingsPanel.visibility = if (settingsPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        page.addView(settingsPanel)
+
+        return ScrollView(this).apply { addView(page) }
+    }
+
+    private fun buildPreviewTab(): ScrollView {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 40)
+        }
+
+        // The sliced result is the main content of this stage.
+        previewInfo = TextView(this).apply { textSize = 12f }
+        page.addView(previewInfo)
+        gcodePreview = GcodePreviewView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 620)
+                .also { it.topMargin = 8; it.bottomMargin = 8 }
+            setBackgroundColor(Color.rgb(250, 250, 252))
+        }
+        page.addView(gcodePreview)
+        previewLayerSeek = SeekBar(this).apply { max = 0 }
+        previewLayerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) = gcodePreview.setLayer(p + 1)
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        page.addView(previewLayerSeek)
+
+        val viewRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(16, 4, 16, 4) }
+        fun small(label: String, action: () -> Unit) {
+            viewRow.addView(Button(this).apply {
+                text = label
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.button_primary)
+                setOnClickListener { action() }
+            })
+        }
+        small("↺") { gcodePreview.rotate(-0.25f, 0f) }
+        small("↻") { gcodePreview.rotate(0.25f, 0f) }
+        small("↑") { gcodePreview.rotate(0f, -0.15f) }
+        small("↓") { gcodePreview.rotate(0f, 0.15f) }
+        small("+") { gcodePreview.zoomBy(1.2f) }
+        small("−") { gcodePreview.zoomBy(1 / 1.2f) }
+        small(getString(R.string.reset_view)) { gcodePreview.resetView() }
+        page.addView(viewRow)
 
         sliceButton = actionButton(getString(R.string.slice), accent = true)
         sliceButton.setOnClickListener { startSlice() }
-        root.addView(sliceButton)
+        page.addView(sliceButton)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        page.addView(progressBar)
+        stageText = TextView(this).apply { textSize = 12f }
+        page.addView(stageText)
+        status = TextView(this).apply { textSize = 13f }
+        page.addView(status)
+        stats = TextView(this).apply { textSize = 14f; setTypeface(null, Typeface.BOLD) }
+        page.addView(stats)
 
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 4, 0, 4)
         }
-        root.addView(progressBar)
-
-        stageText = TextView(this).apply { textSize = 13f }
-        root.addView(stageText)
-
-        status = TextView(this).apply { textSize = 14f }
-        root.addView(status)
-
-        stats = TextView(this).apply {
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-        }
-        root.addView(stats)
-
         val save = actionButton(getString(R.string.save_gcode))
         save.setOnClickListener { saveGcode() }
-        root.addView(save)
+        val send = actionButton(getString(R.string.send_gcode), accent = true)
+        send.setOnClickListener { sendToPrinter() }
+        actions.addView(twoButtons(save, send))
+        page.addView(actions)
+        return ScrollView(this).apply { addView(page) }
+    }
 
-        // ---- Printer ----
-        root.addView(title(getString(R.string.printer_title), 17f))
-        printerTypeSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                arrayOf("OctoPrint", "Klipper (Moonraker)")
-            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+    private fun buildMonitorTab(): ScrollView {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 40)
         }
-        printerTypeSpinner.setSelection(prefs.getInt("printer.type", 0))
-        root.addView(printerTypeSpinner)
-
+        page.addView(title(getString(R.string.printer_title), 16f))
+        printerTypeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                arrayOf("OctoPrint", "Klipper (Moonraker)")).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(prefs.getInt("printer.type", 0))
+        }
+        page.addView(printerTypeSpinner)
         printerUrl = EditText(this).apply {
             hint = getString(R.string.printer_url_hint)
             setText(pref("printer.url", "http://"))
         }
-        root.addView(printerUrl)
+        page.addView(printerUrl)
         printerKey = EditText(this).apply {
             hint = getString(R.string.api_key_hint)
             setText(pref("printer.key", ""))
         }
-        root.addView(printerKey)
-        remoteName = EditText(this).apply {
-            setText(pref("printer.name", getString(R.string.remote_name)))
-        }
-        root.addView(remoteName)
+        page.addView(printerKey)
+        remoteName = EditText(this).apply { setText(pref("printer.name", getString(R.string.remote_name))) }
+        page.addView(remoteName)
         startPrintCheck = CheckBox(this).apply {
             text = getString(R.string.start_print)
             isChecked = prefs.getBoolean("printer.start", true)
         }
-        root.addView(startPrintCheck)
-
+        page.addView(startPrintCheck)
         val check = actionButton(getString(R.string.check_connection))
         check.setOnClickListener { withPrinterClient { it.check() } }
-        root.addView(check)
-
-        val send = actionButton(getString(R.string.send_gcode), accent = true)
-        send.setOnClickListener { sendToPrinter() }
-        root.addView(send)
-
-        val printerState = actionButton(getString(R.string.printer_status))
-        printerState.setOnClickListener { withPrinterClient { it.status() } }
-        root.addView(printerState)
-
-        printerStatus = TextView(this).apply { textSize = 14f }
-        root.addView(printerStatus)
-
-        // ---- Layer preview ----
-        root.addView(title(getString(R.string.layer_preview), 17f))
-        layerSeek = SeekBar(this).apply { max = 0 }
-        layerSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                layerPreview.showLayer(progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-        })
-        root.addView(layerSeek)
-
-        layerPreview = LayerPreviewView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 360)
-                .also { it.topMargin = 12 }
-            setBackgroundColor(Color.rgb(248, 248, 248))
-        }
-        root.addView(layerPreview)
-
-        val previewButton = actionButton(getString(R.string.preview_gcode), accent = true)
-        previewButton.setOnClickListener { openGcodePreview() }
-        root.addView(previewButton)
-
-        // Save every edit immediately: force-stop or a crash must not lose settings.
-        (settingsFields.values + expertFields.values + listOf(printerUrl, printerKey, remoteName))
-            .forEach { field ->
-                field.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) = saveUiState()
-                })
-            }
-        printerTypeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = saveUiState()
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        startPrintCheck.setOnCheckedChangeListener { _, _ -> saveUiState() }
-
-        status.text = getString(R.string.preparing)
-        return ScrollView(this).apply { addView(root) }
+        page.addView(check)
+        val state = actionButton(getString(R.string.printer_status))
+        state.setOnClickListener { withPrinterClient { it.status() } }
+        page.addView(state)
+        printerStatus = TextView(this).apply { textSize = 13f }
+        page.addView(printerStatus)
+        return ScrollView(this).apply { addView(page) }
     }
 
     private fun restoreLastProfile() {
         val last = prefs.getString("last_profile", null) ?: return
-        val index = profiles.indexOfFirst {
-            (it.file?.absolutePath ?: ProfileManager.DEFAULT_NAME) == last
-        }
+        val index = profiles.indexOfFirst { (it.file?.absolutePath ?: ProfileManager.DEFAULT_NAME) == last }
         if (index >= 0) profileSpinner.setSelection(index)
     }
 
     private fun saveLastProfile(profile: CuraProfile) {
-        val id = profile.file?.absolutePath ?: ProfileManager.DEFAULT_NAME
-        prefs.edit().putString("last_profile", id).apply()
+        prefs.edit().putString("last_profile", profile.file?.absolutePath ?: ProfileManager.DEFAULT_NAME).apply()
     }
 
-    /** Persist every editable value so rotation, language change or restart keeps them. */
     private fun saveUiState() {
         if (!::modelInfo.isInitialized) return
         val editor = prefs.edit()
-        settingsFields.forEach { (key, field) ->
-            editor.putString("set.$key", field.text?.toString().orEmpty())
-        }
-        expertFields.forEach { (key, field) ->
-            editor.putString("exp.$key", field.text?.toString().orEmpty())
-        }
-        expertSpinners.forEach { (key, spinner) ->
-            editor.putString("exp.$key", spinner.selectedItem?.toString().orEmpty())
-        }
-        if (::printerTypeSpinner.isInitialized) {
-            editor.putInt("printer.type", printerTypeSpinner.selectedItemPosition)
-        }
+        settingsFields.forEach { (k, f) -> editor.putString("set.$k", f.text?.toString().orEmpty()) }
+        expertFields.forEach { (k, f) -> editor.putString("exp.$k", f.text?.toString().orEmpty()) }
+        expertSpinners.forEach { (k, s) -> editor.putString("exp.$k", s.selectedItem?.toString().orEmpty()) }
+        if (::printerTypeSpinner.isInitialized) editor.putInt("printer.type", printerTypeSpinner.selectedItemPosition)
         if (::printerUrl.isInitialized) editor.putString("printer.url", printerUrl.text?.toString().orEmpty())
         if (::printerKey.isInitialized) editor.putString("printer.key", printerKey.text?.toString().orEmpty())
         if (::remoteName.isInitialized) editor.putString("printer.name", remoteName.text?.toString().orEmpty())
@@ -559,12 +704,10 @@ class MainActivity : Activity() {
         editor.apply()
     }
 
-    private fun pref(key: String, default: String): String =
-        prefs.getString(key, default) ?: default
+    private fun pref(key: String, default: String): String = prefs.getString(key, default) ?: default
 
-    private fun launchPicker(type: String, requestCode: Int, chooser: String) {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { this.type = type }
-        startActivityForResult(Intent.createChooser(intent, chooser), requestCode)
+    private fun launchPicker(type: String, code: Int, title: String) {
+        startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { this.type = type }, title), code)
     }
 
     private fun title(text: String, size: Float = 20f): TextView = TextView(this).apply {
@@ -572,31 +715,29 @@ class MainActivity : Activity() {
         textSize = size
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.rgb(30, 90, 80))
-        setPadding(0, 16, 0, 12)
+        setPadding(0, 10, 0, 8)
     }
 
     private fun actionButton(text: String, accent: Boolean = false): Button = Button(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
         setBackgroundResource(if (accent) R.drawable.button_accent else R.drawable.button_primary)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).also { it.topMargin = 6; it.bottomMargin = 6 }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .also { it.topMargin = 5; it.bottomMargin = 5 }
     }
 
     private fun numberField(parent: LinearLayout, label: String, value: String): EditText {
-        parent.addView(TextView(this).apply { text = label; textSize = 14f })
+        parent.addView(TextView(this).apply { text = label; textSize = 13f })
         val field = EditText(this).apply {
             setText(value)
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
         parent.addView(field)
         return field
     }
 
     private fun textField(parent: LinearLayout, label: String, value: String): EditText {
-        parent.addView(TextView(this).apply { text = label; textSize = 14f })
+        parent.addView(TextView(this).apply { text = label; textSize = 13f })
         val field = EditText(this).apply { setText(value) }
         parent.addView(field)
         return field
@@ -604,17 +745,15 @@ class MainActivity : Activity() {
 
     private fun applyProfile(profile: CuraProfile) {
         activeProfile = profile
-        // Profiles with no explicit values fall back to the built-in defaults.
-        val values = if (profile.settings.isEmpty()) ProfileManager.builtIn().settings
-        else profile.settings
+        val values = if (profile.settings.isEmpty()) ProfileManager.builtIn().settings else profile.settings
         for ((key, value) in values) {
             settingsFields[key]?.setText(value)
             expertFields[key]?.setText(value)
-            expertSpinners[key]?.let { spinner ->
-                val index = (0 until spinner.adapter.count).firstOrNull {
-                    spinner.adapter.getItem(it).toString().equals(value, ignoreCase = true)
+            expertSpinners[key]?.let { s ->
+                val i = (0 until s.adapter.count).firstOrNull {
+                    s.adapter.getItem(it).toString().equals(value, ignoreCase = true)
                 }
-                if (index != null) spinner.setSelection(index)
+                if (i != null) s.setSelection(i)
             }
         }
         profileHint.text = when {
@@ -638,6 +777,37 @@ class MainActivity : Activity() {
         saveLastProfile(profiles[index])
     }
 
+    private fun saveAsProfile() {
+        val input = EditText(this).apply { hint = getString(R.string.profile_name_hint) }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.save_profile)).setView(input)
+            .setPositiveButton(getString(R.string.save)) { _, _ ->
+                val name = input.text?.toString()?.trim().orEmpty()
+                if (name.isEmpty()) return@setPositiveButton
+                try {
+                    val profile = ProfileManager.save(File(filesDir, "profiles"), name, collectSettingsMap())
+                    val index = ProfileManager.load(File(filesDir, "profiles"))
+                        .indexOfFirst { it.file?.absolutePath == profile.file?.absolutePath }
+                    refreshProfiles(index.coerceAtLeast(0))
+                    status.text = getString(R.string.profile_saved_local, profile.name)
+                } catch (e: Exception) {
+                    status.text = getString(R.string.profile_import_error, e.message ?: "")
+                }
+            }
+            .setNegativeButton(getString(R.string.cancel), null).show()
+    }
+
+    private fun deleteSelectedProfile() {
+        val profile = profiles.getOrNull(profileSpinner.selectedItemPosition)
+        if (profile?.file == null) {
+            toast(getString(R.string.cannot_delete_default))
+            return
+        }
+        profile.file.delete()
+        refreshProfiles(0)
+        status.text = getString(R.string.profile_deleted, profile.name)
+    }
+
     private fun startSlice() {
         val stl = modelFile
         if (stl == null) {
@@ -651,17 +821,15 @@ class MainActivity : Activity() {
             toast(problem)
             return
         }
-
         sliceButton.isEnabled = false
         setSettingsEnabled(false)
         progressBar.progress = 0
         lastStage = "start"
         stageText.text = getString(R.string.progress_stage, lastStage, 0)
         status.text = getString(R.string.slicing)
-
-        CuraNative.progressListener = { progress ->
+        CuraNative.progressListener = { p ->
             runOnUiThread {
-                val percent = (progress * 100).toInt().coerceIn(0, 100)
+                val percent = (p * 100).toInt().coerceIn(0, 100)
                 progressBar.progress = percent
                 stageText.text = getString(R.string.progress_stage, lastStage, percent)
             }
@@ -672,15 +840,13 @@ class MainActivity : Activity() {
                 stageText.text = getString(R.string.progress_stage, lastStage, progressBar.progress)
             }
         }
-
         val out = File(filesDir, "output.gcode")
-        val definitions = File(filesDir, "definitions/fdmprinter.def.json").absolutePath
+        val defs = File(filesDir, "definitions/fdmprinter.def.json").absolutePath
         val extruder = File(filesDir, "definitions/fdmextruder.def.json").absolutePath
         val settings = map.map { "${it.key}=${it.value}" }.toTypedArray()
-
         Thread {
             val ok = try {
-                CuraNative.slice(stl.absolutePath, definitions, extruder, out.absolutePath, settings)
+                CuraNative.slice(stl.absolutePath, defs, extruder, out.absolutePath, settings)
             } catch (e: Throwable) {
                 runOnUiThread { status.text = getString(R.string.slice_error, e.message ?: "") }
                 false
@@ -693,22 +859,16 @@ class MainActivity : Activity() {
                 if (ok && out.exists() && out.length() > 0) {
                     progressBar.progress = 100
                     gcodeFile = out
-                    layerPreview.loadGcode(out)
-                    val indices = layerPreview.layerIndices
-                    layerSeek.max = (indices.size - 1).coerceAtLeast(0)
-                    layerSeek.progress = 0
-                    val layers = if (indices.isEmpty()) 0 else indices.maxOrNull()!! + 1
+                    loadGcodePreviews(out)
                     val seconds = out.useLines { lines ->
                         lines.firstOrNull { it.startsWith(";TIME:") }
                             ?.removePrefix(";TIME:")?.trim()?.toLongOrNull()
                     } ?: 0L
                     val time = if (seconds > 0) getString(R.string.time_suffix, seconds / 60) else ""
-                    stats.text = getString(R.string.slice_done, out.length() / 1024, layers, time)
+                    stats.text = getString(R.string.slice_done, out.length() / 1024, time)
                     status.text = ""
                     if (autoPrint) sendToPrinter()
-                } else {
-                    status.text = getString(R.string.slice_failed)
-                }
+                } else status.text = getString(R.string.slice_failed)
             }
         }.start()
     }
@@ -720,12 +880,12 @@ class MainActivity : Activity() {
     }
 
     private fun validateSettings(settings: Map<String, String>): String? {
-        fun number(key: String) = settings[key]?.toFloatOrNull()
-        fun check(key: String, min: Float, max: Float, label: String): String? {
-            val value = number(key)
+        fun number(k: String) = settings[k]?.toFloatOrNull()
+        fun check(k: String, min: Float, max: Float, label: String): String? {
+            val v = number(k)
             return when {
-                value == null -> getString(R.string.val_number, label)
-                value < min || value > max -> getString(R.string.val_range, label, "$min", "$max")
+                v == null -> getString(R.string.val_number, label)
+                v < min || v > max -> getString(R.string.val_range, label, "$min", "$max")
                 else -> null
             }
         }
@@ -736,48 +896,37 @@ class MainActivity : Activity() {
             ?: check("material_bed_temperature", 0f, 120f, getString(R.string.bed_temp))
             ?: check("speed_print", 1f, 300f, getString(R.string.speed))
         if (basic != null) return basic
-
-        for (field in expertDefinitions) {
-            if (!field.numeric) continue
-            val value = settings[field.key] ?: continue
-            val parsed = value.toFloatOrNull()
-                ?: return getString(R.string.val_number, getString(field.labelRes))
-            if (parsed <= 0f) {
-                return getString(R.string.val_range, getString(field.labelRes), "0.01", "1000")
-            }
+        for (f in expertDefinitions) {
+            if (!f.numeric) continue
+            val v = settings[f.key] ?: continue
+            val parsed = v.toFloatOrNull() ?: return getString(R.string.val_number, getString(f.labelRes))
+            if (parsed <= 0f) return getString(R.string.val_range, getString(f.labelRes), "0.01", "1000")
         }
         return null
     }
 
     private fun collectSettingsMap(): LinkedHashMap<String, String> {
         val result = LinkedHashMap<String, String>()
-        // Profile provides all stored settings (including ones without UI fields);
-        // values currently visible in the UI override them.
         result.putAll(activeProfile.settings)
-        fun field(key: String) = settingsFields[key]?.text?.toString()?.trim().orEmpty()
-
+        fun field(k: String) = settingsFields[k]?.text?.toString()?.trim().orEmpty()
         val layerHeight = field("layer_height").toFloatOrNull() ?: 0.2f
         val density = field("infill_sparse_density").toFloatOrNull() ?: 20f
         val lineWidth = 0.4f
         result["layer_height"] = "$layerHeight"
         result["resolution"] = "$lineWidth"
         result["infill_sparse_density"] = "$density"
-        result["infill_line_distance"] =
-            if (density > 0f) "${lineWidth * 100f / density}" else "999999"
-        for (key in listOf(
-            "wall_line_count", "material_print_temperature",
-            "material_bed_temperature", "speed_print"
-        )) {
-            val value = field(key)
-            if (value.isNotEmpty()) result[key] = value
+        result["infill_line_distance"] = if (density > 0f) "${lineWidth * 100f / density}" else "999999"
+        for (k in listOf("wall_line_count", "material_print_temperature", "material_bed_temperature", "speed_print")) {
+            val v = field(k)
+            if (v.isNotEmpty()) result[k] = v
         }
-        for ((key, edit) in expertFields) {
-            val value = edit.text?.toString()?.trim().orEmpty()
-            if (value.isNotEmpty()) result[key] = value
+        for ((k, e) in expertFields) {
+            val v = e.text?.toString()?.trim().orEmpty()
+            if (v.isNotEmpty()) result[k] = v
         }
-        for ((key, spinner) in expertSpinners) {
-            val value = spinner.selectedItem?.toString()?.trim().orEmpty()
-            if (value.isNotEmpty()) result[key] = value
+        for ((k, s) in expertSpinners) {
+            val v = s.selectedItem?.toString()?.trim().orEmpty()
+            if (v.isNotEmpty()) result[k] = v
         }
         return result
     }
@@ -787,33 +936,23 @@ class MainActivity : Activity() {
         dir.mkdirs()
         for (name in listOf("fdmprinter.def.json", "fdmextruder.def.json")) {
             val target = File(dir, name)
-            if (!target.exists()) {
-                assets.open("definitions/$name").use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
-                }
+            if (!target.exists()) assets.open("definitions/$name").use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
             }
         }
     }
 
     private fun saveGcode() {
         val file = gcodeFile
-        if (file == null) {
-            toast(getString(R.string.need_slice))
-            return
-        }
+        if (file == null) { toast(getString(R.string.need_slice)); return }
         try {
-            saveBytesToDownloads(
-                "cura-mobile.gcode", "text/plain", file.readBytes()
-            )
+            saveBytesToDownloads("cura-mobile.gcode", "text/plain", file.readBytes())
             toast(getString(R.string.gcode_saved))
-        } catch (e: Exception) {
-            toast(getString(R.string.save_error, e.message ?: ""))
-        }
+        } catch (e: Exception) { toast(getString(R.string.save_error, e.message ?: "")) }
     }
 
-    private fun saveTextToDownloads(name: String, mime: String, text: String) {
+    private fun saveTextToDownloads(name: String, mime: String, text: String) =
         saveBytesToDownloads(name, mime, text.toByteArray(Charsets.UTF_8))
-    }
 
     private fun saveBytesToDownloads(name: String, mime: String, bytes: ByteArray) {
         val values = ContentValues().apply {
@@ -828,65 +967,35 @@ class MainActivity : Activity() {
         contentResolver.openOutputStream(uri).use { it!!.write(bytes) }
     }
 
-    private fun openGcodePreview() {
-        val file = gcodeFile
-        if (file == null) {
-            toast(getString(R.string.need_slice))
-            return
-        }
-        val intent = Intent(this, GcodePreviewActivity::class.java)
-            .putExtra("path", file.absolutePath)
-        startActivity(intent)
-    }
-
     private fun normalizeUrl(raw: String): String {
-        val value = raw.trim()
+        val v = raw.trim()
         return when {
-            value.startsWith("http://", true) || value.startsWith("https://", true) -> value
-            value.isEmpty() -> "http://"
-            else -> "http://$value"
+            v.startsWith("http://", true) || v.startsWith("https://", true) -> v
+            v.isEmpty() -> "http://"
+            else -> "http://$v"
         }
     }
 
     private fun withPrinterClient(action: (PrinterClient) -> PrinterResult) {
         val url = normalizeUrl(printerUrl.text.toString())
-        if (url == "http://") {
-            toast(getString(R.string.need_url))
-            return
-        }
-        val client = PrinterClient(
-            url, printerKey.text.toString().trim(),
-            if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
-            else PrinterType.KLIPPER
-        )
+        if (url == "http://") { toast(getString(R.string.need_url)); return }
+        val client = PrinterClient(url, printerKey.text.toString().trim(),
+            if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT else PrinterType.KLIPPER)
         saveUiState()
         printerStatus.text = getString(R.string.querying)
         Thread {
-            val result = try {
-                action(client)
-            } catch (e: Exception) {
-                PrinterResult(false, e.message ?: "Error")
-            }
+            val result = try { action(client) } catch (e: Exception) { PrinterResult(false, e.message ?: "Error") }
             runOnUiThread { printerStatus.text = result.message }
         }.start()
     }
 
     private fun sendToPrinter() {
         val file = gcodeFile
-        if (file == null) {
-            toast(getString(R.string.need_slice))
-            return
-        }
+        if (file == null) { toast(getString(R.string.need_slice)); return }
         val url = normalizeUrl(printerUrl.text.toString())
-        if (url == "http://") {
-            toast(getString(R.string.need_url))
-            return
-        }
-        val client = PrinterClient(
-            url, printerKey.text.toString().trim(),
-            if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
-            else PrinterType.KLIPPER
-        )
+        if (url == "http://") { toast(getString(R.string.need_url)); return }
+        val client = PrinterClient(url, printerKey.text.toString().trim(),
+            if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT else PrinterType.KLIPPER)
         val name = remoteName.text.toString().trim().ifEmpty { "cura-mobile.gcode" }
         val start = startPrintCheck.isChecked
         saveUiState()
@@ -898,16 +1007,14 @@ class MainActivity : Activity() {
     }
 
     private fun displayName(uri: Uri): String? {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) return cursor.getString(index)
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0) return c.getString(i)
             }
         }
         return null
     }
 
-    private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
