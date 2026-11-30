@@ -96,6 +96,8 @@
     <string name="preview_supports">Поддержки</string>
     <string name="wireframe">Каркас</string>
     <string name="profile_empty_hint">В файле нет явных значений — используются текущие</string>
+    <string name="preview_counts">Слоёв: %1$d · сегментов: %2$d · поддержки: %3$d · юбка: %4$d</string>
+    <string name="preview_no_supports">Поддержки не сгенерированы — в модели нет нависаний или они отключены</string>
     <string name="rotate_model">Поворот модели</string>
     <string name="language">RU / EN</string>
 

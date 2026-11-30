@@ -356,7 +356,12 @@ class GcodePreviewActivity : Activity() {
                 view.setData(gcode)
                 layerSeek.max = (gcode.layers - 1).coerceAtLeast(0)
                 layerSeek.progress = layerSeek.max
-                info.text = getString(R.string.preview_stats, gcode.layers, gcode.colors.size)
+                val supports = gcode.colors.count { it == PreviewColors.SUPPORT }
+                val skirt = gcode.colors.count { it == PreviewColors.SKIRT }
+                val counts = getString(R.string.preview_counts, gcode.layers, gcode.colors.size, supports, skirt)
+                info.text = if (supports == 0) {
+                    "$counts\n${getString(R.string.preview_no_supports)}"
+                } else counts
             }
         }.start()
     }

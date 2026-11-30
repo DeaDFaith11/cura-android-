@@ -96,6 +96,8 @@
     <string name="preview_supports">Supports</string>
     <string name="wireframe">Wireframe</string>
     <string name="profile_empty_hint">No explicit values in file — keeping current ones</string>
+    <string name="preview_counts">Layers: %1$d · segments: %2$d · supports: %3$d · skirt: %4$d</string>
+    <string name="preview_no_supports">No supports generated — the model has no overhangs or they are disabled</string>
     <string name="rotate_model">Rotate model</string>
     <string name="language">RU / EN</string>
 
