@@ -1015,6 +1015,17 @@ class MainActivity : Activity() {
         return null
     }
 
+    /** Desktop Cura substitutes {setting} placeholders before sending G-code to the engine. */
+    private fun resolveGcode(template: String, settings: Map<String, String>): String {
+        var result = template
+        settings.forEach { (key, value) -> result = result.replace("{$key}", value) }
+        // Explicit fallbacks for Cura's layer-0 temperature placeholders.
+        result = result.replace(Regex("\\{([^}]+)\\}")) { match ->
+            settings[match.groupValues[1]] ?: ""
+        }
+        return result
+    }
+
     private fun collectSettingsMap(): LinkedHashMap<String, String> {
         val result = LinkedHashMap<String, String>()
         result.putAll(activeProfile.settings)
@@ -1047,14 +1058,14 @@ class MainActivity : Activity() {
         result["machine_center_is_zero"] =
             if (machineChecks["center"]?.isChecked == true) "true" else "false"
         machineSpinners["flavor"]?.selectedItem?.toString()?.let { result["machine_gcode_flavor"] = it }
+        result["material_print_temperature_layer_0"] = result["material_print_temperature"] ?: "205"
+        result["material_bed_temperature_layer_0"] = result["material_bed_temperature"] ?: "60"
         val oldStart = "G28 ;Home\nG90 ; absolute"
         val oldEnd = "M104 S0\nM140 S0\nG28 X0 Y0"
         machine("start_gcode").takeIf { it.isNotEmpty() && it != oldStart }
-            ?.let { result["machine_start_gcode"] = it }
+            ?.let { result["machine_start_gcode"] = resolveGcode(it, result) }
         machine("end_gcode").takeIf { it.isNotEmpty() && it != oldEnd }
-            ?.let { result["machine_end_gcode"] = it }
-        result["material_print_temperature_layer_0"] = result["material_print_temperature"] ?: "205"
-        result["material_bed_temperature_layer_0"] = result["material_bed_temperature"] ?: "60"
+            ?.let { result["machine_end_gcode"] = resolveGcode(it, result) }
         return result
     }
 
