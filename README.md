@@ -11,7 +11,9 @@ same slicing engine.
 
 ## Features
 
-* Pick an STL file with the system file picker.
+* Pick an STL or **3MF** file with the system file picker. 3MF meshes (all objects
+  in `3D/3dmodel.model`, including support objects) are converted to STL for CuraEngine
+  and shown in the preview.
 * 3D model preview with orbit rotation, pinch zoom and an XYZ move gizmo; up to
   150 000 STL triangles are kept so detailed models do not lose geometry.
 * Basic print settings: layer height, infill, walls, temperatures, speed.

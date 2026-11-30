@@ -169,12 +169,19 @@ class MainActivity : Activity() {
             if (file.exists()) handlePickedProfile(Uri.fromFile(file))
         }
         source.getStringExtra("stl_path")?.let { path ->
-            val file = File(path)
-            if (file.exists()) {
+            val sourceFile = File(path)
+            if (sourceFile.exists()) {
+                val file = if (ThreeMfParser.is3mf(sourceFile)) {
+                    val target = File(filesDir, "model.stl")
+                    val mesh = ThreeMfParser.parse(sourceFile)
+                    ThreeMfParser.writeStl(mesh, target)
+                    target
+                } else sourceFile
                 modelFile = file
-                modelInfo.text = getString(R.string.model_loaded, file.name)
+                modelInfo.text = getString(R.string.model_loaded, sourceFile.name)
                 try {
-                    currentMesh = StlParser.parse(file)
+                    currentMesh = if (ThreeMfParser.is3mf(sourceFile)) ThreeMfParser.parse(sourceFile)
+                    else StlParser.parse(file)
                     modelPreview.setMesh(currentMesh)
                     currentMesh?.let { updateObjectInfo(it) }
                     startSlice()
@@ -290,9 +297,17 @@ class MainActivity : Activity() {
     private fun handlePickedModel(uri: Uri) {
         val target = File(filesDir, "model.stl")
         try {
+            val incoming = File(filesDir, "incoming_model")
             contentResolver.openInputStream(uri).use { input ->
-                FileOutputStream(target).use { output -> input?.copyTo(output) }
+                FileOutputStream(incoming).use { output -> input?.copyTo(output) }
             }
+            if (ThreeMfParser.is3mf(incoming)) {
+                val mesh = ThreeMfParser.parse(incoming)
+                ThreeMfParser.writeStl(mesh, target)
+            } else {
+                incoming.copyTo(target, overwrite = true)
+            }
+            incoming.delete()
             val name = displayName(uri) ?: "model.stl"
             modelFile = target
             gcodeFile = null
