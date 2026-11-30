@@ -157,13 +157,12 @@ class StlPreviewView(context: Context) : View(context) {
         val cosP = cos(pitch)
         val sinP = sin(pitch)
 
+        // Mesh vertices are already centered on the origin; grid coordinates are
+        // world coordinates on the build plate, so both share this projection.
         fun project(x: Float, y: Float, z: Float): FloatArray {
-            val ax = x - cx
-            val ay = y - cy
+            val rx = x * cosY - y * sinY
+            val depth = x * sinY + y * cosY
             val az = z - cz
-            val rx = ax * cosY - ay * sinY
-            val depth = ax * sinY + ay * cosY
-            // Height always goes up on screen; the far edge of the bed always goes up.
             val sy = -az * cosP - depth * sinP
             return floatArrayOf(rx * scale + centerX, sy * scale + centerY)
         }
@@ -192,12 +191,12 @@ class StlPreviewView(context: Context) : View(context) {
 
         if (moveMode) {
             val baseZ = model.min[2] + offsetZ
-            val center = project(cx + offsetX, cy + offsetY, baseZ)
+            val center = project(offsetX, offsetY, baseZ)
             gizmoCenter[0] = center[0]
             gizmoCenter[1] = center[1]
-            val tipX = project(cx + offsetX + bedWidth * 0.22f, cy + offsetY, baseZ)
-            val tipY = project(cx + offsetX, cy + offsetY + bedDepth * 0.22f, baseZ)
-            val tipZ = project(cx + offsetX, cy + offsetY, baseZ + bedHeight * 0.22f)
+            val tipX = project(offsetX + bedWidth * 0.22f, offsetY, baseZ)
+            val tipY = project(offsetX, offsetY + bedDepth * 0.22f, baseZ)
+            val tipZ = project(offsetX, offsetY, baseZ + bedHeight * 0.22f)
             fun arrow(tip: FloatArray, color: Int, store: FloatArray) {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.color = color
@@ -309,12 +308,12 @@ class StlPreviewView(context: Context) : View(context) {
                     previousColor = color
                 }
                 val o = i * 6
-                val ax = cx + (supports.coords[o] - gcx) * sx
-                val ay = cy + (supports.coords[o + 1] - gcy) * sy
-                val az = model.min[2] + (supports.coords[o + 2] - supports.minZ) * sz
-                val bx = cx + (supports.coords[o + 3] - gcx) * sx
-                val by = cy + (supports.coords[o + 4] - gcy) * sy
-                val bz = model.min[2] + (supports.coords[o + 5] - supports.minZ) * sz
+                val ax = (supports.coords[o] - gcx) * sx + offsetX
+                val ay = (supports.coords[o + 1] - gcy) * sy + offsetY
+                val az = model.min[2] + (supports.coords[o + 2] - supports.minZ) * sz + offsetZ
+                val bx = (supports.coords[o + 3] - gcx) * sx + offsetX
+                val by = (supports.coords[o + 4] - gcy) * sy + offsetY
+                val bz = model.min[2] + (supports.coords[o + 5] - supports.minZ) * sz + offsetZ
                 val a = project(ax, ay, az)
                 val b = project(bx, by, bz)
                 canvas.drawLine(a[0], a[1], b[0], b[1], supportPaint)
