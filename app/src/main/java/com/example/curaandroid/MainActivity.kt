@@ -55,6 +55,9 @@ class MainActivity : Activity() {
     private val settingsFields = LinkedHashMap<String, EditText>()
     private val expertFields = LinkedHashMap<String, EditText>()
     private val expertSpinners = LinkedHashMap<String, Spinner>()
+    private val machineFields = LinkedHashMap<String, EditText>()
+    private val machineChecks = LinkedHashMap<String, CheckBox>()
+    private val machineSpinners = LinkedHashMap<String, Spinner>()
 
     private var modelFile: File? = null
     private var gcodeFile: File? = null
@@ -183,9 +186,12 @@ class MainActivity : Activity() {
         source.replaceExtras(Bundle())
     }
 
-    private fun bedWidth() = pref("printer.width", "220").toFloatOrNull() ?: 220f
-    private fun bedDepth() = pref("printer.depth", "220").toFloatOrNull() ?: 220f
-    private fun bedHeight() = pref("printer.height", "250").toFloatOrNull() ?: 250f
+    private fun bedWidth() = (machineFields["width"]?.text?.toString()?.toFloatOrNull()
+        ?: pref("machine.width", pref("printer.width", "220")).toFloatOrNull()) ?: 220f
+    private fun bedDepth() = (machineFields["depth"]?.text?.toString()?.toFloatOrNull()
+        ?: pref("machine.depth", pref("printer.depth", "220")).toFloatOrNull()) ?: 220f
+    private fun bedHeight() = (machineFields["height"]?.text?.toString()?.toFloatOrNull()
+        ?: pref("machine.height", pref("printer.height", "250")).toFloatOrNull()) ?: 250f
 
     private fun applyBedSize() {
         modelPreview.bedWidth = bedWidth()
@@ -217,6 +223,9 @@ class MainActivity : Activity() {
                     .putString("printer.width", w.text.toString().ifEmpty { "220" })
                     .putString("printer.depth", d.text.toString().ifEmpty { "220" })
                     .putString("printer.height", h.text.toString().ifEmpty { "250" })
+                    .putString("machine.width", w.text.toString().ifEmpty { "220" })
+                    .putString("machine.depth", d.text.toString().ifEmpty { "220" })
+                    .putString("machine.height", h.text.toString().ifEmpty { "250" })
                     .putBoolean("setup_done", true)
                     .apply()
                 applyBedSize()
@@ -295,6 +304,12 @@ class MainActivity : Activity() {
             currentMesh?.let { updateObjectInfo(it) }
             gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
                 0f, 1f, 0f, 1f, 0f, 1f))
+            File(filesDir, "output.gcode").delete()
+            previewInfo.text = ""
+            previewLayerSeek.max = 0
+            previewLayerSeek.progress = 0
+            progressBar.progress = 0
+            stageText.text = ""
             stats.text = ""
         } catch (e: Exception) {
             status.text = getString(R.string.error_read_model, e.message ?: "")
@@ -671,6 +686,84 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("printer.start", true)
         }
         page.addView(startPrintCheck)
+
+        // Machine settings, like desktop Cura.
+        page.addView(title(getString(R.string.machine_settings), 15f))
+        page.addView(TextView(this).apply { text = getString(R.string.printer_settings_group); textSize = 13f })
+        val bedW = machineNumber(page, "width", getString(R.string.setup_width), "220")
+        val bedD = machineNumber(page, "depth", getString(R.string.setup_depth), "220")
+        val bedH = machineNumber(page, "height", getString(R.string.setup_height), "250")
+        listOf(bedW, bedD, bedH).forEach { field ->
+            field.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) = applyBedSize()
+            })
+        }
+        val shape = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                arrayOf("Rectangular", "Circular")).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            val saved = pref("machine.shape", "Rectangular")
+            val i = (0 until adapter.count).firstOrNull { adapter.getItem(it) == saved }
+            if (i != null) setSelection(i)
+        }
+        page.addView(TextView(this).apply { text = getString(R.string.build_plate_shape); textSize = 13f })
+        page.addView(shape)
+        machineSpinners["shape"] = shape
+
+        fun machineCheck(key: String, label: String, default: Boolean) {
+            val box = CheckBox(this).apply {
+                text = label
+                isChecked = prefs.getBoolean("machine.$key", default)
+            }
+            machineChecks[key] = box
+            page.addView(box)
+        }
+        machineCheck("center", getString(R.string.origin_center), false)
+        machineCheck("heated", getString(R.string.heated_bed), true)
+
+        page.addView(TextView(this).apply { text = getString(R.string.gcode_flavor); textSize = 13f })
+        val flavor = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                arrayOf("Marlin", "RepRap", "Griffin", "Mach3", "Makerbot")).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            val saved = pref("machine.flavor", "Marlin")
+            val i = (0 until adapter.count).firstOrNull { adapter.getItem(it) == saved }
+            if (i != null) setSelection(i)
+        }
+        page.addView(flavor)
+        machineSpinners["flavor"] = flavor
+
+        page.addView(title(getString(R.string.printhead_settings), 15f))
+        machineNumber(page, "min_x", getString(R.string.min_x), "-26")
+        machineNumber(page, "min_y", getString(R.string.min_y), "-32")
+        machineNumber(page, "max_x", getString(R.string.max_x), "32")
+        machineNumber(page, "max_y", getString(R.string.max_y), "34")
+        machineNumber(page, "gantry", getString(R.string.gantry_height), "25")
+        machineNumber(page, "extruders", getString(R.string.extruder_count), "1")
+        machineCheck("apply_offsets", getString(R.string.apply_offsets), true)
+        machineCheck("start_first", getString(R.string.start_first), false)
+
+        page.addView(TextView(this).apply { text = getString(R.string.start_gcode); textSize = 13f })
+        val startGcode = EditText(this).apply {
+            setText(pref("machine.start_gcode", "G28 ;Home\nG90 ; absolute"))
+            minLines = 3
+            maxLines = 4
+        }
+        page.addView(startGcode)
+        machineFields["start_gcode"] = startGcode
+        page.addView(TextView(this).apply { text = getString(R.string.end_gcode); textSize = 13f })
+        val endGcode = EditText(this).apply {
+            setText(pref("machine.end_gcode", "M104 S0\nM140 S0\nG28 X0 Y0"))
+            minLines = 3
+            maxLines = 4
+        }
+        page.addView(endGcode)
+        machineFields["end_gcode"] = endGcode
+
         val check = actionButton(getString(R.string.check_connection))
         check.setOnClickListener { withPrinterClient { it.check() } }
         page.addView(check)
@@ -698,6 +791,9 @@ class MainActivity : Activity() {
         settingsFields.forEach { (k, f) -> editor.putString("set.$k", f.text?.toString().orEmpty()) }
         expertFields.forEach { (k, f) -> editor.putString("exp.$k", f.text?.toString().orEmpty()) }
         expertSpinners.forEach { (k, s) -> editor.putString("exp.$k", s.selectedItem?.toString().orEmpty()) }
+        machineFields.forEach { (k, f) -> editor.putString("machine.$k", f.text?.toString().orEmpty()) }
+        machineChecks.forEach { (k, c) -> editor.putBoolean("machine.$k", c.isChecked) }
+        machineSpinners.forEach { (k, s) -> editor.putString("machine.$k", s.selectedItem?.toString().orEmpty()) }
         if (::printerTypeSpinner.isInitialized) editor.putInt("printer.type", printerTypeSpinner.selectedItemPosition)
         if (::printerUrl.isInitialized) editor.putString("printer.url", printerUrl.text?.toString().orEmpty())
         if (::printerKey.isInitialized) editor.putString("printer.key", printerKey.text?.toString().orEmpty())
@@ -726,6 +822,18 @@ class MainActivity : Activity() {
         setBackgroundResource(if (accent) R.drawable.button_accent else R.drawable.button_primary)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .also { it.topMargin = 5; it.bottomMargin = 5 }
+    }
+
+    private fun machineNumber(parent: LinearLayout, key: String, label: String, default: String): EditText {
+        parent.addView(TextView(this).apply { text = label; textSize = 13f })
+        val field = EditText(this).apply {
+            setText(pref("machine.$key", default))
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                    android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+        }
+        parent.addView(field)
+        machineFields[key] = field
+        return field
     }
 
     private fun numberField(parent: LinearLayout, label: String, value: String): EditText {
@@ -930,6 +1038,17 @@ class MainActivity : Activity() {
             val v = s.selectedItem?.toString()?.trim().orEmpty()
             if (v.isNotEmpty()) result[k] = v
         }
+        // Machine settings from the Printer tab override the profile/expert values.
+        fun machine(key: String) = machineFields[key]?.text?.toString()?.trim().orEmpty()
+        result["machine_width"] = machine("width").ifEmpty { pref("machine.width", "220") }
+        result["machine_depth"] = machine("depth").ifEmpty { pref("machine.depth", "220") }
+        result["machine_height"] = machine("height").ifEmpty { pref("machine.height", "250") }
+        result["machine_extruder_count"] = machine("extruders").ifEmpty { "1" }
+        result["machine_center_is_zero"] =
+            if (machineChecks["center"]?.isChecked == true) "true" else "false"
+        machineSpinners["flavor"]?.selectedItem?.toString()?.let { result["machine_gcode_flavor"] = it }
+        machine("start_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_start_gcode"] = it }
+        machine("end_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_end_gcode"] = it }
         return result
     }
 
