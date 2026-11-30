@@ -11,8 +11,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -97,8 +95,6 @@ class MainActivity : Activity() {
     private lateinit var remoteName: EditText
     private lateinit var startPrintCheck: CheckBox
     private lateinit var printerStatus: TextView
-    private lateinit var previewPrinterStatus: TextView
-    private val statusHandler = Handler(Looper.getMainLooper())
 
     private val expertDefinitions = listOf(
         ExpertField("layer_height_0", R.string.expert_initial_layer, "0.2", true),
@@ -148,18 +144,6 @@ class MainActivity : Activity() {
         restoreCachedFiles()
         status.text = getString(R.string.engine, getString(R.string.engine_version))
         handleExtras(intent)
-        statusHandler.post(statusPoll)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        statusHandler.removeCallbacks(statusPoll)
-        statusHandler.post(statusPoll)
-    }
-
-    override fun onDestroy() {
-        statusHandler.removeCallbacks(statusPoll)
-        super.onDestroy()
     }
 
     override fun onNewIntent(newIntent: Intent) {
@@ -668,12 +652,6 @@ class MainActivity : Activity() {
         send.setOnClickListener { sendToPrinter() }
         actions.addView(twoButtons(save, send))
         page.addView(actions)
-        previewPrinterStatus = TextView(this).apply {
-            textSize = 13f
-            setPadding(8, 8, 8, 8)
-            setTextColor(Color.rgb(40, 80, 70))
-        }
-        page.addView(previewPrinterStatus)
         return ScrollView(this).apply { addView(page) }
     }
 
@@ -771,7 +749,7 @@ class MainActivity : Activity() {
 
         page.addView(TextView(this).apply { text = getString(R.string.start_gcode); textSize = 13f })
         val startGcode = EditText(this).apply {
-            setText(pref("machine.start_gcode", ""))
+            setText(pref("machine.start_gcode", "G28 ;Home\nG90 ; absolute"))
             minLines = 3
             maxLines = 4
         }
@@ -779,7 +757,7 @@ class MainActivity : Activity() {
         machineFields["start_gcode"] = startGcode
         page.addView(TextView(this).apply { text = getString(R.string.end_gcode); textSize = 13f })
         val endGcode = EditText(this).apply {
-            setText(pref("machine.end_gcode", ""))
+            setText(pref("machine.end_gcode", "M104 S0\nM140 S0\nG28 X0 Y0"))
             minLines = 3
             maxLines = 4
         }
@@ -1069,17 +1047,8 @@ class MainActivity : Activity() {
         result["machine_center_is_zero"] =
             if (machineChecks["center"]?.isChecked == true) "true" else "false"
         machineSpinners["flavor"]?.selectedItem?.toString()?.let { result["machine_gcode_flavor"] = it }
-        val oldStart = "G28 ;Home\nG90 ; absolute"
-        val oldEnd = "M104 S0\nM140 S0\nG28 X0 Y0"
-        machine("start_gcode").takeIf { it.isNotEmpty() && it != oldStart }
-            ?.let { result["machine_start_gcode"] = it }
-        machine("end_gcode").takeIf { it.isNotEmpty() && it != oldEnd }
-            ?.let { result["machine_end_gcode"] = it }
-
-        // Cura's start G-code heats to the *layer_0* temperatures; keep them in sync
-        // with the temperatures set in the UI.
-        result["material_print_temperature_layer_0"] = result["material_print_temperature"] ?: "205"
-        result["material_bed_temperature_layer_0"] = result["material_bed_temperature"] ?: "60"
+        machine("start_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_start_gcode"] = it }
+        machine("end_gcode").takeIf { it.isNotEmpty() }?.let { result["machine_end_gcode"] = it }
         return result
     }
 
@@ -1125,29 +1094,6 @@ class MainActivity : Activity() {
             v.startsWith("http://", true) || v.startsWith("https://", true) -> v
             v.isEmpty() -> "http://"
             else -> "http://$v"
-        }
-    }
-
-    private val statusPoll = object : Runnable {
-        override fun run() {
-            val raw = printerUrl.text?.toString().orEmpty()
-            val url = normalizeUrl(raw)
-            if (url != "http://") {
-                val client = PrinterClient(url, printerKey.text?.toString()?.trim().orEmpty(),
-                    if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT
-                    else PrinterType.KLIPPER)
-                Thread {
-                    val result = try { client.status() } catch (_: Exception) { null }
-                    runOnUiThread {
-                        if (result != null) {
-                            val text = "${getString(R.string.printer_status)}: ${result.message}"
-                            previewPrinterStatus.text = text
-                            printerStatus.text = text
-                        }
-                    }
-                }.start()
-            }
-            statusHandler.postDelayed(this, 5000)
         }
     }
 
