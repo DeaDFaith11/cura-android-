@@ -69,7 +69,7 @@
     <string name="slice_failed">Слайсинг не удался — подробности в logcat</string>
     <string name="slice_error">Ошибка: %1$s</string>
     <string name="progress_stage">Этап: %1$s (%2$d%%)</string>
-    <string name="save_gcode">Сохранить G-code в «Загрузки»</string>
+    <string name="save_gcode">Сохранить G-code</string>
     <string name="gcode_saved">G-code сохранён в Загрузки</string>
     <string name="save_error">Ошибка сохранения: %1$s</string>
 
@@ -79,8 +79,8 @@
     <string name="remote_name">cura-mobile.gcode</string>
     <string name="start_print">Начать печать сразу после загрузки</string>
     <string name="check_connection">Проверить соединение</string>
-    <string name="send_gcode">Отправить G-code на принтер</string>
-    <string name="printer_status">Статус печати</string>
+    <string name="send_gcode">Отправить на принтер</string>
+    <string name="printer_status">Статус принтера</string>
     <string name="querying">Запрос к принтеру…</string>
     <string name="uploading">Отправка G-code…</string>
 
@@ -91,14 +91,14 @@
     <string name="preview_loading">Разбор G-code…</string>
     <string name="preview_stats">Слоёв: %1$d · сегментов: %2$d</string>
     <string name="preview_legend">Каркас: зелёный — стенки модели, красный — поддержки</string>
-    <string name="reset_view">Сброс вида</string>
+    <string name="reset_view">Сброс</string>
     <string name="preview_model">Модель</string>
     <string name="preview_supports">Поддержки</string>
     <string name="wireframe">Каркас</string>
     <string name="profile_empty_hint">В файле нет явных значений — используются текущие</string>
     <string name="tab_prepare">Подготовка</string>
     <string name="tab_preview">Превью</string>
-    <string name="tab_monitor">Печать</string>
+    <string name="tab_monitor">Принтер</string>
     <string name="tool_move">Двигать модель</string>
     <string name="tool_rotate">Поворачивать вид</string>
     <string name="reset_position">Сбросить позицию</string>

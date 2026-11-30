@@ -100,10 +100,8 @@ object GcodeParser {
                     val extruding = absoluteE > lastE + 0.00001f
                     lastE = absoluteE
                     if (extruding && hasPosition) {
-                        // Wireframe: only perimeters, supports and skirt are drawn.
-                        val keep = color == PreviewColors.WALL ||
-                                color == PreviewColors.SUPPORT ||
-                                color == PreviewColors.SKIRT
+                        // Keep all feature types: skins and infill form the top layers.
+                        val keep = if (color == PreviewColors.INFILL) processed % 4 == 0 else true
                         processed++
                         if (keep) {
                             val offset = count * 6
@@ -236,7 +234,7 @@ class GcodePreviewView(context: Context) : View(context) {
         val cx = (model.minX + model.maxX) / 2f
         val cy = (model.minY + model.maxY) / 2f
         val span = max(model.maxX - model.minX, model.maxY - model.minY).coerceAtLeast(1f)
-        val scale = min(width, height) * 0.48f / (span / 2f) * zoom
+        val scale = min(width, height) * 0.38f / (span / 2f) * zoom
         val cosY = cos(yaw); val sinY = sin(yaw)
         val cosP = cos(pitch); val sinP = sin(pitch)
 

@@ -598,6 +598,8 @@ class MainActivity : Activity() {
         fun small(label: String, action: () -> Unit) {
             viewRow.addView(Button(this).apply {
                 text = label
+                textSize = 11f
+                isSingleLine = true
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setTextColor(Color.WHITE)
                 setBackgroundResource(R.drawable.button_primary)
