@@ -70,6 +70,14 @@ class StlPreviewView(context: Context) : View(context) {
 
     fun setMesh(preview: MeshPreview?) {
         mesh = preview
+        if (preview != null) {
+            val extent = max(
+                preview.max[0] - preview.min[0],
+                max(preview.max[1] - preview.min[1], preview.max[2] - preview.min[2])
+            ).coerceAtLeast(1f)
+            // Zoom to the model even when the bed is much larger, like desktop Cura.
+            zoom = (max(bedWidth, bedDepth) / extent).coerceIn(1f, 4f)
+        }
         invalidate()
     }
 
@@ -214,9 +222,14 @@ class StlPreviewView(context: Context) : View(context) {
         }
 
         val data = model.triangles
-        val faces = ArrayList<Face>(data.size / 9)
+        val triangleCount = data.size / 9
+        val projected = FloatArray(triangleCount * 6)
+        val depths = FloatArray(triangleCount)
+        val lights = FloatArray(triangleCount)
+        val order = ArrayList<Int>(triangleCount)
         val cosA = cos(modelAngle)
         val sinA = sin(modelAngle)
+        var t = 0
         var i = 0
         while (i < data.size) {
             val rx0 = (data[i] - cx) * cosA - (data[i + 1] - cy) * sinA + offsetX
@@ -229,61 +242,56 @@ class StlPreviewView(context: Context) : View(context) {
             val ry2 = (data[i + 6] - cx) * sinA + (data[i + 7] - cy) * cosA + offsetY
             val rz2 = data[i + 8] - cz + offsetZ
             i += 9
-            val x0 = rx0; val y0 = ry0; val z0 = rz0
-            val x1 = rx1; val y1 = ry1; val z1 = rz1
-            val x2 = rx2; val y2 = ry2; val z2 = rz2
 
-            val ax = x0 * cosY - y0 * sinY
-            val ad = x0 * sinY + y0 * cosY
-            val ay = -z0 * cosP - ad * sinP
-            val depth0 = ad * cosP - z0 * sinP
+            val ax = rx0 * cosY - ry0 * sinY
+            val ad = rx0 * sinY + ry0 * cosY
+            val ay = -rz0 * cosP - ad * sinP
+            val bx = rx1 * cosY - ry1 * sinY
+            val bd = rx1 * sinY + ry1 * cosY
+            val by = -rz1 * cosP - bd * sinP
+            val dx = rx2 * cosY - ry2 * sinY
+            val dd = rx2 * sinY + ry2 * cosY
+            val dy = -rz2 * cosP - dd * sinP
 
-            val bx = x1 * cosY - y1 * sinY
-            val bd = x1 * sinY + y1 * cosY
-            val by = -z1 * cosP - bd * sinP
-            val depth1 = bd * cosP - z1 * sinP
-
-            val dx = x2 * cosY - y2 * sinY
-            val dd = x2 * sinY + y2 * cosY
-            val dy = -z2 * cosP - dd * sinP
-            val depth2 = dd * cosP - z2 * sinP
-
-            val ux = bx - ax
-            val uy = by - ay
-            val uz = bd - ad
-            val vx = dx - ax
-            val vy = dy - ay
-            val vz = dd - ad
+            val p = t * 6
+            projected[p] = ax * scale + centerX
+            projected[p + 1] = ay * scale + centerY
+            projected[p + 2] = bx * scale + centerX
+            projected[p + 3] = by * scale + centerY
+            projected[p + 4] = dx * scale + centerX
+            projected[p + 5] = dy * scale + centerY
+            depths[t] = ((ad + bd + dd) / 3f) - ((rz0 + rz1 + rz2) / 3f) * 0.3f
+            val ux = bx - ax; val uy = by - ay; val uz = bd - ad
+            val vx = dx - ax; val vy = dy - ay; val vz = dd - ad
             val nx = uy * vz - uz * vy
             val ny = uz * vx - ux * vz
             val nz = ux * vy - uy * vx
-            val length = kotlin.math.sqrt((nx * nx + ny * ny + nz * nz).toDouble()).toFloat().coerceAtLeast(1f)
-            faces.add(
-                Face(
-                    floatArrayOf(ax * scale + centerX, ay * scale + centerY, bx * scale + centerX, by * scale + centerY, dx * scale + centerX, dy * scale + centerY),
-                    (depth0 + depth1 + depth2) / 3f,
-                    kotlin.math.abs(nz / length)
-                )
-            )
+            // Skip back-facing triangles: fewer draws, no dark see-through noise.
+            if (nz <= 0f) continue
+            lights[t] = kotlin.math.abs(nz) /
+                kotlin.math.sqrt((nx * nx + ny * ny + nz * nz).toDouble()).toFloat().coerceAtLeast(1f)
+            order.add(t)
+            t++
         }
-        // Far faces first, near faces last (simple painter's algorithm).
-        faces.sortByDescending { it.depth }
+        // Far faces first, near faces last.
+        order.sortWith(compareBy<Int> { -depths[it] })
 
-        for (face in faces) {
-            val path = Path()
-            val p = face.points
-            path.moveTo(p[0], p[1])
-            path.lineTo(p[2], p[3])
-            path.lineTo(p[4], p[5])
+        val path = Path()
+        for (index in order) {
+            val p = index * 6
+            path.reset()
+            path.moveTo(projected[p], projected[p + 1])
+            path.lineTo(projected[p + 2], projected[p + 3])
+            path.lineTo(projected[p + 4], projected[p + 5])
             path.close()
-            val shade = (150 + face.light * 105).toInt().coerceIn(0, 255)
+            val shade = (195 + lights[index] * 60).toInt().coerceIn(0, 255)
             fillPaint.color = Color.rgb(
                 shade,
-                (shade * 0.80f).toInt().coerceIn(0, 255),
-                (shade * 0.35f).toInt().coerceIn(0, 255)
+                (shade * 0.82f).toInt().coerceIn(0, 255),
+                (shade * 0.42f).toInt().coerceIn(0, 255)
             )
             canvas.drawPath(path, fillPaint)
-            canvas.drawPath(path, strokePaint)
+            if (triangleCount <= 20000) canvas.drawPath(path, strokePaint)
         }
 
         val supports = supportData
@@ -322,5 +330,4 @@ class StlPreviewView(context: Context) : View(context) {
         }
     }
 
-    private data class Face(val points: FloatArray, val depth: Float, val light: Float)
 }

@@ -107,7 +107,7 @@
     <string name="setup_width">Build plate width, mm</string>
     <string name="setup_depth">Build plate depth, mm</string>
     <string name="setup_height">Print height, mm</string>
-    <string name="object_info">Object: %1$s\nSize: %2$.1f × %3$.1f × %4$.1f mm\nPosition: X %5$.1f · Y %6$.1f · Z %7$.1f</string>
+    <string name="object_info">Object: %1$s\nSize: %2$.1f × %3$.1f × %4$.1f mm · triangles: %8$d\nPosition: X %5$.1f · Y %6$.1f · Z %7$.1f</string>
     <string name="preview_counts">Layers: %1$d · segments: %2$d · supports: %3$d · skirt: %4$d</string>
     <string name="preview_no_supports">No supports generated — the model has no overhangs or they are disabled</string>
     <string name="rotate_model">Rotate model</string>
