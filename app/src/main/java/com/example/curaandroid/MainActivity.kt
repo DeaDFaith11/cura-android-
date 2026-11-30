@@ -230,7 +230,7 @@ class MainActivity : Activity() {
             R.string.object_info,
             modelFile?.name ?: "model.stl",
             mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2],
-            modelPreview.offsetX, modelPreview.offsetY, modelPreview.offsetZ, mesh.triangleCount
+            modelPreview.offsetX, modelPreview.offsetY, modelPreview.offsetZ
         )
     }
 

@@ -107,7 +107,7 @@
     <string name="setup_width">Ширина стола, мм</string>
     <string name="setup_depth">Глубина стола, мм</string>
     <string name="setup_height">Высота печати, мм</string>
-    <string name="object_info">Объект: %1$s\nРазмер: %2$.1f × %3$.1f × %4$.1f мм · треугольников: %8$d\nПозиция: X %5$.1f · Y %6$.1f · Z %7$.1f</string>
+    <string name="object_info">Объект: %1$s\nРазмер: %2$.1f × %3$.1f × %4$.1f мм\nПозиция: X %5$.1f · Y %6$.1f · Z %7$.1f</string>
     <string name="preview_counts">Слоёв: %1$d · сегментов: %2$d · поддержки: %3$d · юбка: %4$d</string>
     <string name="preview_no_supports">Поддержки не сгенерированы — в модели нет нависаний или они отключены</string>
     <string name="rotate_model">Поворот модели</string>
