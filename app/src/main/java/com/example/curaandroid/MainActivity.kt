@@ -326,7 +326,7 @@ class MainActivity : Activity() {
             updateObjectInfo(mesh)
             gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
                 0f, 1f, 0f, 1f, 0f, 1f))
-            File(filesDir, "output.gcode").delete()
+            // Do not delete output.gcode here: a slice may still be writing to it.
             previewInfo.text = ""
             previewLayerSeek.max = 0
             previewLayerSeek.progress = 0
@@ -981,11 +981,22 @@ class MainActivity : Activity() {
         val settings = map.map { "${it.key}=${it.value}" }.toTypedArray()
         Thread {
             var error: String? = null
-            val ok = try {
+            var ok = try {
                 CuraNative.slice(stl.absolutePath, defs, extruder, out.absolutePath, settings)
             } catch (e: Throwable) {
                 error = e.message ?: "unknown native error"
                 false
+            }
+            // The engine sometimes reports success without producing a file (for
+            // example when a previous run left its singleton in a bad state).
+            // One clean retry recovers from that without bothering the user.
+            if (ok && (!out.exists() || out.length() == 0L)) {
+                ok = try {
+                    CuraNative.slice(stl.absolutePath, defs, extruder, out.absolutePath, settings)
+                } catch (e: Throwable) {
+                    error = e.message ?: "unknown native error"
+                    false
+                }
             }
             runOnUiThread {
                 CuraNative.progressListener = null
