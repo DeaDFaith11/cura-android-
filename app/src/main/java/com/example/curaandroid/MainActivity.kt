@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private var gcodeFile: File? = null
     /** Incremented when a new model is loaded so a stale slice cannot overwrite status. */
     private var sliceGeneration = 0
+    private var sliceRunning = false
+    private var previewGeneration = 0
     private var autoPrint = false
     private var lastStage = "start"
     private var activeTab = 0
@@ -180,7 +182,13 @@ class MainActivity : Activity() {
                     val target = File(filesDir, "model.stl")
                     ThreeMfParser.writeStl(mesh, target)
                     modelFile = target
+                    gcodeFile = null
                     sliceGeneration++
+                    if (!sliceRunning) File(filesDir, "output.gcode").delete()
+                    previewGeneration++
+                    gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
+                        0f, 1f, 0f, 1f, 0f, 1f))
+                    previewInfo.text = ""
                     modelInfo.text = getString(R.string.model_loaded, sourceFile.name)
                     currentMesh = mesh
                     modelPreview.setMesh(mesh)
@@ -278,9 +286,11 @@ class MainActivity : Activity() {
     }
 
     private fun loadGcodePreviews(file: File) {
+        val generation = ++previewGeneration
         Thread {
             val data = GcodeParser.parse(file)
             runOnUiThread {
+                if (generation != previewGeneration) return@runOnUiThread
                 gcodePreview.setData(data)
                 previewLayerSeek.max = (data.layers - 1).coerceAtLeast(0)
                 previewLayerSeek.progress = previewLayerSeek.max
@@ -324,9 +334,10 @@ class MainActivity : Activity() {
             modelPreview.setMesh(mesh)
             modelPreview.setSupportOverlay(null)
             updateObjectInfo(mesh)
+            previewGeneration++
             gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
                 0f, 1f, 0f, 1f, 0f, 1f))
-            // Do not delete output.gcode here: a slice may still be writing to it.
+            if (!sliceRunning) File(filesDir, "output.gcode").delete()
             previewInfo.text = ""
             previewLayerSeek.max = 0
             previewLayerSeek.progress = 0
@@ -955,6 +966,7 @@ class MainActivity : Activity() {
         }
         sliceButton.isEnabled = false
         setSettingsEnabled(false)
+        sliceRunning = true
         progressBar.progress = 0
         lastStage = "start"
         stageText.text = getString(R.string.progress_stage, lastStage, 0)
@@ -1001,6 +1013,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 CuraNative.progressListener = null
                 CuraNative.stageListener = null
+                sliceRunning = false
                 sliceButton.isEnabled = true
                 setSettingsEnabled(true)
                 // A newer model was loaded while this slice was running.
@@ -1009,10 +1022,19 @@ class MainActivity : Activity() {
                     progressBar.progress = 100
                     gcodeFile = out
                     loadGcodePreviews(out)
+                    // CuraEngine in CLI mode writes a placeholder ;TIME:6666 in the
+                    // header (the real header is only sent over the GUI socket).
+                    // The last ;TIME_ELAPSED: comment is the real print time.
                     val seconds = out.useLines { lines ->
-                        lines.firstOrNull { it.startsWith(";TIME:") }
-                            ?.removePrefix(";TIME:")?.trim()?.toLongOrNull()
-                    } ?: 0L
+                        var last = 0L
+                        for (line in lines) {
+                            if (line.startsWith(";TIME_ELAPSED:")) {
+                                line.removePrefix(";TIME_ELAPSED:").trim().toFloatOrNull()
+                                    ?.let { last = it.toLong() }
+                            }
+                        }
+                        last
+                    }
                     val time = if (seconds > 0) getString(R.string.time_suffix, seconds / 60) else ""
                     stats.text = getString(R.string.slice_done, out.length() / 1024, time)
                     status.text = ""
