@@ -57,6 +57,20 @@ class StlPreviewView(context: Context) : View(context) {
         strokeWidth = 0.6f
         color = Color.argb(120, 170, 190, 200)
     }
+    private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(45, 190, 215, 230)
+    }
+    private val plateEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        color = Color.rgb(120, 165, 200)
+    }
+    private val plateLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(90, 120, 145)
+        textSize = 22f
+        textAlign = Paint.Align.CENTER
+    }
     private val supportPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.9f
@@ -171,6 +185,19 @@ class StlPreviewView(context: Context) : View(context) {
         val steps = 10
         val halfW = bedWidth / 2f
         val halfD = bedDepth / 2f
+        val pA = project(-halfW, -halfD, model.min[2])
+        val pB = project(halfW, -halfD, model.min[2])
+        val pC = project(halfW, halfD, model.min[2])
+        val pD = project(-halfW, halfD, model.min[2])
+        val plate = android.graphics.Path()
+        plate.moveTo(pA[0], pA[1]); plate.lineTo(pB[0], pB[1])
+        plate.lineTo(pC[0], pC[1]); plate.lineTo(pD[0], pD[1]); plate.close()
+        canvas.drawPath(plate, platePaint)
+        canvas.drawPath(plate, plateEdgePaint)
+        canvas.drawText(
+            "${bedWidth.toInt()} × ${bedDepth.toInt()} mm", width / 2f,
+            maxOf(pA[1], pB[1], pC[1], pD[1]) + 34f, plateLabelPaint
+        )
         for (i in 0..steps) {
             val gx = -halfW + bedWidth * i / steps
             val gy = -halfD + bedDepth * i / steps

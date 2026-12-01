@@ -149,6 +149,10 @@ class GcodePreviewView(context: Context) : View(context) {
     private var zoom = 1f
     private var lastX = 0f
     private var lastY = 0f
+    /** Printer bed dimensions and origin from the Machine settings. */
+    var bedWidth = 220f
+    var bedDepth = 220f
+    var centerIsZero = false
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -162,6 +166,20 @@ class GcodePreviewView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 1.0f
         alpha = 255
+    }
+    private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(45, 190, 215, 230)
+    }
+    private val plateEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        color = Color.rgb(120, 165, 200)
+    }
+    private val plateLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(90, 120, 145)
+        textSize = 22f
+        textAlign = Paint.Align.CENTER
     }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -231,32 +249,55 @@ class GcodePreviewView(context: Context) : View(context) {
             canvas.drawText(context.getString(R.string.preview_loading), width / 2f, height / 2f, hintPaint)
             return
         }
-        val cx = (model.minX + model.maxX) / 2f
-        val cy = (model.minY + model.maxY) / 2f
-        val span = max(model.maxX - model.minX, model.maxY - model.minY).coerceAtLeast(1f)
-        val scale = min(width, height) * 0.38f / (span / 2f) * zoom
+        // The plate is the real printer bed from Machine settings. Toolpaths are
+        // drawn at their actual machine coordinates, so the object appears exactly
+        // where it will be printed (centred on the bed by the model loader).
+        val bedW = bedWidth.coerceAtLeast(1f)
+        val bedD = bedDepth.coerceAtLeast(1f)
+        val bedMinX = if (centerIsZero) -bedW / 2f else 0f
+        val bedMaxX = bedMinX + bedW
+        val bedMinY = if (centerIsZero) -bedD / 2f else 0f
+        val bedMaxY = bedMinY + bedD
+        val bedCx = (bedMinX + bedMaxX) / 2f
+        val bedCy = (bedMinY + bedMaxY) / 2f
+        val span = max(max(bedW, bedD), model.maxZ - model.minZ).coerceAtLeast(1f)
+        val scale = min(width, height) * 0.62f / (span / 2f) * zoom
         val cosY = cos(yaw); val sinY = sin(yaw)
         val cosP = cos(pitch); val sinP = sin(pitch)
 
         fun project(x: Float, y: Float, z: Float): Pair<Float, Float> {
-            val ax = x - cx
-            val ay = y - cy
+            val ax = x - bedCx
+            val ay = y - bedCy
             val rx = ax * cosY - ay * sinY
             val depth = ax * sinY + ay * cosY
             val sy = -(z - model.minZ) * cosP - depth * sinP
-            return width / 2f + rx * scale to height * 0.62f + sy * scale
+            return width / 2f + rx * scale to height * 0.60f + sy * scale
         }
 
-        // Bed grid at z = minZ.
+        // Build plate at z = minZ, sized from the printer settings.
+        val pA = project(bedMinX, bedMinY, model.minZ)
+        val pB = project(bedMaxX, bedMinY, model.minZ)
+        val pC = project(bedMaxX, bedMaxY, model.minZ)
+        val pD = project(bedMinX, bedMaxY, model.minZ)
+        val plate = android.graphics.Path()
+        plate.moveTo(pA.first, pA.second); plate.lineTo(pB.first, pB.second)
+        plate.lineTo(pC.first, pC.second); plate.lineTo(pD.first, pD.second); plate.close()
+        canvas.drawPath(plate, platePaint)
+        canvas.drawPath(plate, plateEdgePaint)
+        canvas.drawText(
+            "${bedW.toInt()} × ${bedD.toInt()} mm", width / 2f,
+            maxOf(pA.second, pB.second, pC.second, pD.second) + 34f, plateLabelPaint
+        )
+
         val steps = 10
         for (i in 0..steps) {
-            val gx = model.minX + (model.maxX - model.minX) * i / steps
-            val gy = model.minY + (model.maxY - model.minY) * i / steps
-            val a = project(gx, model.minY, model.minZ)
-            val b = project(gx, model.maxY, model.minZ)
+            val gx = bedMinX + bedW * i / steps
+            val gy = bedMinY + bedD * i / steps
+            val a = project(gx, bedMinY, model.minZ)
+            val b = project(gx, bedMaxY, model.minZ)
             canvas.drawLine(a.first, a.second, b.first, b.second, gridPaint)
-            val c = project(model.minX, gy, model.minZ)
-            val d = project(model.maxX, gy, model.minZ)
+            val c = project(bedMinX, gy, model.minZ)
+            val d = project(bedMaxX, gy, model.minZ)
             canvas.drawLine(c.first, c.second, d.first, d.second, gridPaint)
         }
 
@@ -276,7 +317,6 @@ class GcodePreviewView(context: Context) : View(context) {
             }
             canvas.drawLine(a.first, a.second, b.first, b.second, pathPaint)
         }
-
     }
 }
 

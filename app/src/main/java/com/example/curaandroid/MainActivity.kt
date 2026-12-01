@@ -171,19 +171,17 @@ class MainActivity : Activity() {
         source.getStringExtra("stl_path")?.let { path ->
             val sourceFile = File(path)
             if (sourceFile.exists()) {
-                val file = if (ThreeMfParser.is3mf(sourceFile)) {
-                    val target = File(filesDir, "model.stl")
-                    val mesh = ThreeMfParser.parse(sourceFile)
-                    ThreeMfParser.writeStl(mesh, target)
-                    target
-                } else sourceFile
-                modelFile = file
-                modelInfo.text = getString(R.string.model_loaded, sourceFile.name)
                 try {
-                    currentMesh = if (ThreeMfParser.is3mf(sourceFile)) ThreeMfParser.parse(sourceFile)
-                    else StlParser.parse(file)
-                    modelPreview.setMesh(currentMesh)
-                    currentMesh?.let { updateObjectInfo(it) }
+                    val raw = if (ThreeMfParser.is3mf(sourceFile)) ThreeMfParser.parse(sourceFile)
+                    else StlParser.parse(sourceFile)
+                    val mesh = StlParser.centerOnBed(raw)
+                    val target = File(filesDir, "model.stl")
+                    ThreeMfParser.writeStl(mesh, target)
+                    modelFile = target
+                    modelInfo.text = getString(R.string.model_loaded, sourceFile.name)
+                    currentMesh = mesh
+                    modelPreview.setMesh(mesh)
+                    updateObjectInfo(mesh)
                     startSlice()
                 } catch (e: Exception) {
                     status.text = getString(R.string.error_read_model, e.message ?: "")
@@ -199,12 +197,19 @@ class MainActivity : Activity() {
         ?: pref("machine.depth", pref("printer.depth", "220")).toFloatOrNull()) ?: 220f
     private fun bedHeight() = (machineFields["height"]?.text?.toString()?.toFloatOrNull()
         ?: pref("machine.height", pref("printer.height", "250")).toFloatOrNull()) ?: 250f
+    private fun centerIsZero() = machineChecks["center"]?.isChecked == true
 
     private fun applyBedSize() {
         modelPreview.bedWidth = bedWidth()
         modelPreview.bedDepth = bedDepth()
         modelPreview.bedHeight = bedHeight()
         modelPreview.invalidate()
+        if (::gcodePreview.isInitialized) {
+            gcodePreview.bedWidth = bedWidth()
+            gcodePreview.bedDepth = bedDepth()
+            gcodePreview.centerIsZero = centerIsZero()
+            gcodePreview.invalidate()
+        }
     }
 
     private fun showPrinterSetup() {
@@ -301,22 +306,20 @@ class MainActivity : Activity() {
             contentResolver.openInputStream(uri).use { input ->
                 FileOutputStream(incoming).use { output -> input?.copyTo(output) }
             }
-            if (ThreeMfParser.is3mf(incoming)) {
-                val mesh = ThreeMfParser.parse(incoming)
-                ThreeMfParser.writeStl(mesh, target)
-            } else {
-                incoming.copyTo(target, overwrite = true)
-            }
+            val raw = if (ThreeMfParser.is3mf(incoming)) ThreeMfParser.parse(incoming)
+            else StlParser.parse(incoming)
+            val mesh = StlParser.centerOnBed(raw)
+            ThreeMfParser.writeStl(mesh, target)
             incoming.delete()
             val name = displayName(uri) ?: "model.stl"
             modelFile = target
             gcodeFile = null
             modelInfo.text = getString(R.string.model_loaded, name)
             status.text = getString(R.string.model_loaded, name)
-            currentMesh = StlParser.parse(target)
-            modelPreview.setMesh(currentMesh)
+            currentMesh = mesh
+            modelPreview.setMesh(mesh)
             modelPreview.setSupportOverlay(null)
-            currentMesh?.let { updateObjectInfo(it) }
+            updateObjectInfo(mesh)
             gcodePreview.setData(GcodePreviewData(FloatArray(0), IntArray(0), FloatArray(0), 0,
                 0f, 1f, 0f, 1f, 0f, 1f))
             File(filesDir, "output.gcode").delete()

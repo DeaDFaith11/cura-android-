@@ -32,6 +32,25 @@ object StlParser {
         return MeshPreview(triangles, min, max)
     }
 
+    /**
+     * CuraEngine shifts a mesh by half the machine size when the bed origin is at
+     * the corner, so the mesh itself must be centred on (0, 0). This places the
+     * printed object in the middle of the build plate in both origin modes.
+     */
+    fun centerOnBed(mesh: MeshPreview): MeshPreview {
+        val dx = -(mesh.min[0] + mesh.max[0]) / 2f
+        val dy = -(mesh.min[1] + mesh.max[1]) / 2f
+        val dz = -mesh.min[2]
+        val moved = FloatArray(mesh.triangles.size) { i ->
+            mesh.triangles[i] + when (i % 3) { 0 -> dx; 1 -> dy; else -> dz }
+        }
+        return MeshPreview(
+            moved,
+            floatArrayOf(mesh.min[0] + dx, mesh.min[1] + dy, mesh.min[2] + dz),
+            floatArrayOf(mesh.max[0] + dx, mesh.max[1] + dy, mesh.max[2] + dz)
+        )
+    }
+
     private fun isBinary(bytes: ByteArray): Boolean {
         if (bytes.size < 84) return false
         val count = ByteBuffer.wrap(bytes, 80, 4).order(ByteOrder.LITTLE_ENDIAN).int
