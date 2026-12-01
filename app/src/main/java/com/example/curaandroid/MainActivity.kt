@@ -61,6 +61,8 @@ class MainActivity : Activity() {
 
     private var modelFile: File? = null
     private var gcodeFile: File? = null
+    /** Incremented when a new model is loaded so a stale slice cannot overwrite status. */
+    private var sliceGeneration = 0
     private var autoPrint = false
     private var lastStage = "start"
     private var activeTab = 0
@@ -178,6 +180,7 @@ class MainActivity : Activity() {
                     val target = File(filesDir, "model.stl")
                     ThreeMfParser.writeStl(mesh, target)
                     modelFile = target
+                    sliceGeneration++
                     modelInfo.text = getString(R.string.model_loaded, sourceFile.name)
                     currentMesh = mesh
                     modelPreview.setMesh(mesh)
@@ -314,6 +317,7 @@ class MainActivity : Activity() {
             val name = displayName(uri) ?: "model.stl"
             modelFile = target
             gcodeFile = null
+            sliceGeneration++
             modelInfo.text = getString(R.string.model_loaded, name)
             status.text = getString(R.string.model_loaded, name)
             currentMesh = mesh
@@ -955,8 +959,10 @@ class MainActivity : Activity() {
         lastStage = "start"
         stageText.text = getString(R.string.progress_stage, lastStage, 0)
         status.text = getString(R.string.slicing)
+        val generation = sliceGeneration
         CuraNative.progressListener = { p ->
             runOnUiThread {
+                if (generation != sliceGeneration) return@runOnUiThread
                 val percent = (p * 100).toInt().coerceIn(0, 100)
                 progressBar.progress = percent
                 stageText.text = getString(R.string.progress_stage, lastStage, percent)
@@ -964,6 +970,7 @@ class MainActivity : Activity() {
         }
         CuraNative.stageListener = { stage ->
             runOnUiThread {
+                if (generation != sliceGeneration) return@runOnUiThread
                 lastStage = stage
                 stageText.text = getString(R.string.progress_stage, lastStage, progressBar.progress)
             }
@@ -973,10 +980,11 @@ class MainActivity : Activity() {
         val extruder = File(filesDir, "definitions/fdmextruder.def.json").absolutePath
         val settings = map.map { "${it.key}=${it.value}" }.toTypedArray()
         Thread {
+            var error: String? = null
             val ok = try {
                 CuraNative.slice(stl.absolutePath, defs, extruder, out.absolutePath, settings)
             } catch (e: Throwable) {
-                runOnUiThread { status.text = getString(R.string.slice_error, e.message ?: "") }
+                error = e.message ?: "unknown native error"
                 false
             }
             runOnUiThread {
@@ -984,6 +992,8 @@ class MainActivity : Activity() {
                 CuraNative.stageListener = null
                 sliceButton.isEnabled = true
                 setSettingsEnabled(true)
+                // A newer model was loaded while this slice was running.
+                if (generation != sliceGeneration) return@runOnUiThread
                 if (ok && out.exists() && out.length() > 0) {
                     progressBar.progress = 100
                     gcodeFile = out
@@ -996,7 +1006,9 @@ class MainActivity : Activity() {
                     stats.text = getString(R.string.slice_done, out.length() / 1024, time)
                     status.text = ""
                     if (autoPrint) sendToPrinter()
-                } else status.text = getString(R.string.slice_failed)
+                } else {
+                    status.text = getString(R.string.slice_error, error ?: "engine produced no G-code")
+                }
             }
         }.start()
     }
