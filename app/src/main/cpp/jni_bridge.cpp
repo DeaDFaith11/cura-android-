@@ -4,8 +4,10 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <cerrno>
 #include <exception>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 #include "Application.h"
@@ -133,7 +135,11 @@ Java_com_example_curaandroid_CuraNative_slice(
         return JNI_FALSE;
     }
     cura_android_progress(1.0f);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Slice finished -> %s", output.c_str());
+    struct stat st{};
+    if (stat(output.c_str(), &st) == 0)
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Slice finished -> %s (%ld bytes)", output.c_str(), (long)st.st_size);
+    else
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Engine returned but output missing: %s (errno %d)", output.c_str(), errno);
     return JNI_TRUE;
 }
 

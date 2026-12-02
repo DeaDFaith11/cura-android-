@@ -1,6 +1,9 @@
 /** Copyright (C) 2013 Ultimaker - Released under terms of the AGPLv3 License */
 #include <stdio.h>
 #include <stdarg.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 #ifdef _OPENMP
     #include <omp.h>
@@ -28,9 +31,13 @@ void logError(const char* fmt, ...)
     va_start(args, fmt);
     #pragma omp critical
     {
+#ifdef __ANDROID__
+        __android_log_vprint(ANDROID_LOG_ERROR, "CuraEngine", fmt, args);
+#else
         fprintf(stderr, "[ERROR] ");
         vfprintf(stderr, fmt, args);
         fflush(stderr);
+#endif
     }
     va_end(args);
 }
@@ -41,9 +48,13 @@ void logWarning(const char* fmt, ...)
     va_start(args, fmt);
     #pragma omp critical
     {
+#ifdef __ANDROID__
+        __android_log_vprint(ANDROID_LOG_WARN, "CuraEngine", fmt, args);
+#else
         fprintf(stderr, "[WARNING] ");
         vfprintf(stderr, fmt, args);
         fflush(stderr);
+#endif
     }
     va_end(args);
 }
@@ -54,8 +65,12 @@ void logAlways(const char* fmt, ...)
     va_start(args, fmt);
     #pragma omp critical
     {
+#ifdef __ANDROID__
+        __android_log_vprint(ANDROID_LOG_INFO, "CuraEngine", fmt, args);
+#else
         vfprintf(stderr, fmt, args);
         fflush(stderr);
+#endif
     }
     va_end(args);
 }
@@ -69,8 +84,12 @@ void log(const char* fmt, ...)
     va_start(args, fmt);
     #pragma omp critical
     {
+#ifdef __ANDROID__
+        __android_log_vprint(ANDROID_LOG_DEBUG, "CuraEngine", fmt, args);
+#else
         vfprintf(stderr, fmt, args);
         fflush(stderr);
+#endif
     }
     va_end(args);
 }
