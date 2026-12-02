@@ -175,6 +175,7 @@ class MainActivity : Activity() {
         source.getStringExtra("stl_path")?.let { path ->
             val sourceFile = File(path)
             if (sourceFile.exists()) {
+                clearAppCache()
                 try {
                     val raw = if (ThreeMfParser.is3mf(sourceFile)) ThreeMfParser.parse(sourceFile)
                     else StlParser.parse(sourceFile)
@@ -209,6 +210,14 @@ class MainActivity : Activity() {
     private fun bedHeight() = (machineFields["height"]?.text?.toString()?.toFloatOrNull()
         ?: pref("machine.height", pref("printer.height", "250")).toFloatOrNull()) ?: 250f
     private fun centerIsZero() = machineChecks["center"]?.isChecked == true
+
+    /** Start every model from a clean cache state. */
+    private fun clearAppCache() {
+        cacheDir.deleteRecursively()
+        codeCacheDir.deleteRecursively()
+        cacheDir.mkdirs()
+        codeCacheDir.mkdirs()
+    }
 
     private fun applyBedSize() {
         modelPreview.bedWidth = bedWidth()
@@ -314,6 +323,7 @@ class MainActivity : Activity() {
 
     private fun handlePickedModel(uri: Uri) {
         val target = File(filesDir, "model.stl")
+        clearAppCache()
         try {
             val incoming = File(filesDir, "incoming_model")
             contentResolver.openInputStream(uri).use { input ->
@@ -972,21 +982,19 @@ class MainActivity : Activity() {
         stageText.text = getString(R.string.progress_stage, lastStage, 0)
         status.text = getString(R.string.slicing)
         val generation = sliceGeneration
-        CuraNative.progressListener = { p ->
-            runOnUiThread {
-                if (generation != sliceGeneration) return@runOnUiThread
-                val percent = (p * 100).toInt().coerceIn(0, 100)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val poll = object : Runnable {
+            override fun run() {
+                if (!sliceRunning || generation != sliceGeneration) return
+                val percent = (CuraNative.pollProgress() * 100).toInt().coerceIn(0, 100)
                 progressBar.progress = percent
+                val stage = CuraNative.pollStage()
+                if (stage.isNotEmpty()) lastStage = stage
                 stageText.text = getString(R.string.progress_stage, lastStage, percent)
+                handler.postDelayed(this, 100)
             }
         }
-        CuraNative.stageListener = { stage ->
-            runOnUiThread {
-                if (generation != sliceGeneration) return@runOnUiThread
-                lastStage = stage
-                stageText.text = getString(R.string.progress_stage, lastStage, progressBar.progress)
-            }
-        }
+        handler.post(poll)
         val out = File(filesDir, "output.gcode")
         val defs = File(filesDir, "definitions/fdmprinter.def.json").absolutePath
         val extruder = File(filesDir, "definitions/fdmextruder.def.json").absolutePath
@@ -1011,8 +1019,6 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                CuraNative.progressListener = null
-                CuraNative.stageListener = null
                 sliceRunning = false
                 sliceButton.isEnabled = true
                 setSettingsEnabled(true)

@@ -4,9 +4,11 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <atomic>
 #include <cerrno>
 #include <exception>
 #include <fcntl.h>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -18,30 +20,12 @@ namespace
 {
 constexpr const char* kTag = "CuraEngine";
 
-JavaVM* g_vm = nullptr;
-jclass g_callback_class = nullptr;
-jmethodID g_on_progress = nullptr;
-jmethodID g_on_stage = nullptr;
-
-void notifyJava(bool progress, float value, const char* stage)
-{
-    if (g_vm == nullptr || g_callback_class == nullptr) return;
-    JNIEnv* env = nullptr;
-    bool attached = false;
-    if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
-        attached = true;
-    }
-    if (progress && g_on_progress != nullptr) {
-        env->CallStaticVoidMethod(g_callback_class, g_on_progress, value);
-    } else if (!progress && g_on_stage != nullptr && stage != nullptr) {
-        jstring text = env->NewStringUTF(stage);
-        env->CallStaticVoidMethod(g_callback_class, g_on_stage, text);
-        env->DeleteLocalRef(text);
-    }
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    if (attached) g_vm->DetachCurrentThread();
-}
+// Engine hooks run on OpenMP worker threads. Never call into JNI from them:
+// attaching/detaching those threads corrupts the slice and can produce an empty
+// G-code file. Store the values here and let Kotlin poll them from the UI thread.
+std::atomic<float> g_progress(0.0f);
+std::mutex g_stage_mutex;
+std::string g_stage;
 
 std::string toString(JNIEnv* env, jstring value)
 {
@@ -55,12 +39,26 @@ std::string toString(JNIEnv* env, jstring value)
 
 extern "C" void cura_android_progress(float progress)
 {
-    notifyJava(true, progress, nullptr);
+    g_progress.store(progress, std::memory_order_relaxed);
 }
 
 extern "C" void cura_android_stage(const char* name)
 {
-    notifyJava(false, 0.0f, name);
+    std::lock_guard<std::mutex> lock(g_stage_mutex);
+    g_stage = name ? name : "";
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_example_curaandroid_CuraNative_pollProgress(JNIEnv*, jclass)
+{
+    return g_progress.load(std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_curaandroid_CuraNative_pollStage(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lock(g_stage_mutex);
+    return env->NewStringUTF(g_stage.c_str());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -73,14 +71,10 @@ Java_com_example_curaandroid_CuraNative_slice(
         jstring jOutputPath,
         jobjectArray jSettings)
 {
-    env->GetJavaVM(&g_vm);
-    if (g_callback_class == nullptr) {
-        g_callback_class = static_cast<jclass>(env->NewGlobalRef(clazz));
-        g_on_progress = env->GetStaticMethodID(g_callback_class, "onProgress", "(F)V");
-        g_on_stage = env->GetStaticMethodID(g_callback_class, "onStage", "(Ljava/lang/String;)V");
-        if (g_on_progress == nullptr || g_on_stage == nullptr) {
-            __android_log_print(ANDROID_LOG_ERROR, kTag, "Progress callbacks not found");
-        }
+    g_progress.store(0.0f, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(g_stage_mutex);
+        g_stage.clear();
     }
 
     std::vector<std::string> args;

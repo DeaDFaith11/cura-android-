@@ -98,6 +98,10 @@ public:
      */
     bool setTargetFile(const char* filename)
     {
+        // The processor is a singleton reused for every in-process slice. An
+        // ofstream cannot be opened twice, so close and reset it first.
+        if (output_file.is_open()) output_file.close();
+        output_file.clear();
         output_file.open(filename);
         if (output_file.is_open())
         {

@@ -32,6 +32,13 @@ object CuraNative {
         settings: Array<String>
     ): Boolean
 
+    /** Progress/stage are polled from Kotlin: native hooks must not call JNI. */
+    @JvmStatic
+    external fun pollProgress(): Float
+
+    @JvmStatic
+    external fun pollStage(): String
+
     @JvmStatic
     external fun engineVersion(): String
 }
