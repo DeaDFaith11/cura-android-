@@ -6,8 +6,10 @@
 
 #include <cerrno>
 #include <exception>
+#include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 #include "Application.h"
@@ -123,6 +125,12 @@ Java_com_example_curaandroid_CuraNative_slice(
     std::vector<char*> argv;
     argv.reserve(args.size());
     for (std::string& arg : args) argv.push_back(arg.data());
+
+    // CuraEngine's ofstream cannot create a brand-new file inside the app data
+    // directory on some devices, so make sure the output exists first.
+    int out_fd = open(output.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (out_fd >= 0) close(out_fd);
+    else __android_log_print(ANDROID_LOG_ERROR, kTag, "Cannot create output file %s (errno %d)", output.c_str(), errno);
 
     __android_log_print(ANDROID_LOG_INFO, kTag, "Starting slice of %s", stl.c_str());
     try {
