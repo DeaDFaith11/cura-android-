@@ -33,6 +33,7 @@ import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
@@ -99,6 +100,9 @@ class MainActivity : Activity() {
     private lateinit var remoteName: EditText
     private lateinit var startPrintCheck: CheckBox
     private lateinit var printerStatus: TextView
+    private lateinit var sendStatus: TextView
+    private var printerPollHandler: android.os.Handler? = null
+    private var printerPollRunnable: Runnable? = null
 
     private val expertDefinitions = listOf(
         ExpertField("layer_height_0", R.string.expert_initial_layer, "0.2", true),
@@ -161,12 +165,19 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        stopPrinterPolling()
+        super.onDestroy()
+    }
+
     private fun handleExtras(source: Intent) {
         source.getStringExtra("printer_url")?.let { printerUrl.setText(it) }
         source.getStringExtra("printer_type")?.let {
             if (it.equals("klipper", ignoreCase = true)) printerTypeSpinner.setSelection(1)
         }
         source.getStringExtra("api_key")?.let { printerKey.setText(it) }
+        source.getStringExtra("start_gcode")?.let { machineFields["start_gcode"]?.setText(it) }
+        source.getStringExtra("end_gcode")?.let { machineFields["end_gcode"]?.setText(it) }
         autoPrint = source.getBooleanExtra("auto_print", false)
         source.getStringExtra("profile_path")?.let { path ->
             val file = File(path)
@@ -685,16 +696,17 @@ class MainActivity : Activity() {
         stats = TextView(this).apply { textSize = 14f; setTypeface(null, Typeface.BOLD) }
         page.addView(stats)
 
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 4, 0, 4)
-        }
         val save = actionButton(getString(R.string.save_gcode))
         save.setOnClickListener { saveGcode() }
+        page.addView(save)
         val send = actionButton(getString(R.string.send_gcode), accent = true)
         send.setOnClickListener { sendToPrinter() }
-        actions.addView(twoButtons(save, send))
-        page.addView(actions)
+        page.addView(send)
+        sendStatus = TextView(this).apply {
+            textSize = 13f
+            setPadding(4, 4, 4, 4)
+        }
+        page.addView(sendStatus)
         return ScrollView(this).apply { addView(page) }
     }
 
@@ -861,10 +873,14 @@ class MainActivity : Activity() {
 
     private fun actionButton(text: String, accent: Boolean = false): Button = Button(this).apply {
         this.text = text
+        isAllCaps = false
+        textSize = 14f
+        isSingleLine = true
         setTextColor(Color.WHITE)
         setBackgroundResource(if (accent) R.drawable.button_accent else R.drawable.button_primary)
+        minHeight = (48 * resources.displayMetrics.density).toInt()
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .also { it.topMargin = 5; it.bottomMargin = 5 }
+            .also { it.topMargin = 6; it.bottomMargin = 6 }
     }
 
     private fun machineNumber(parent: LinearLayout, key: String, label: String, default: String): EditText {
@@ -1084,15 +1100,51 @@ class MainActivity : Activity() {
         return null
     }
 
+    /** Defaults from Cura's definition files, used for G-code placeholders. */
+    private val gcodeDefaults: Map<String, String> by lazy {
+        val values = HashMap<String, String>()
+        fun walk(json: JSONObject) {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = json.opt(key)
+                if (value is JSONObject) {
+                    if (value.has("default_value")) {
+                        values.putIfAbsent(key, value.opt("default_value").toString())
+                    }
+                    value.optJSONObject("children")?.let { walk(it) }
+                }
+            }
+        }
+        listOf("fdmprinter.def.json", "fdmextruder.def.json").forEach { name ->
+            try { walk(JSONObject(File(filesDir, "definitions/$name").readText())) }
+            catch (_: Exception) {}
+        }
+        values
+    }
+
     /** Desktop Cura substitutes {setting} placeholders before sending G-code to the engine. */
     private fun resolveGcode(template: String, settings: Map<String, String>): String {
-        var result = template
-        settings.forEach { (key, value) -> result = result.replace("{$key}", value) }
-        // Explicit fallbacks for Cura's layer-0 temperature placeholders.
-        result = result.replace(Regex("\\{([^}]+)\\}")) { match ->
-            settings[match.groupValues[1]] ?: ""
+        val values = LinkedHashMap(settings)
+        val aliases = mapOf(
+            "travel_speed" to "speed_travel",
+            "machine_nozzle_size" to "nozzle_size",
+            "nozzle_diameter" to "material_diameter",
+            "print_area_width" to "machine_width",
+            "print_area_depth" to "machine_depth",
+            "material_bed_temperature_layer_0" to "material_bed_temperature",
+            "material_print_temperature_layer_0" to "material_print_temperature",
+            "material_flow_layer_0" to "material_flow",
+            "layer_height_0" to "layer_height",
+            "extruder_nr" to "machine_extruder_count"
+        )
+        aliases.forEach { (alias, key) ->
+            if (!values.containsKey(alias)) settings[key]?.let { values[alias] = it }
         }
-        return result
+        return Regex("\\{([^{}]+)\\}").replace(template) { match ->
+            val key = match.groupValues[1].trim()
+            values[key] ?: gcodeDefaults[key] ?: ""
+        }
     }
 
     private fun collectSettingsMap(): LinkedHashMap<String, String> {
@@ -1183,33 +1235,84 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun withPrinterClient(action: (PrinterClient) -> PrinterResult) {
+    private fun printerClient(): PrinterClient? {
         val url = normalizeUrl(printerUrl.text.toString())
-        if (url == "http://") { toast(getString(R.string.need_url)); return }
-        val client = PrinterClient(url, printerKey.text.toString().trim(),
+        if (url == "http://") { toast(getString(R.string.need_url)); return null }
+        return PrinterClient(url, printerKey.text.toString().trim(),
             if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT else PrinterType.KLIPPER)
+    }
+
+    private fun showPrinterResult(result: PrinterResult) {
+        printerStatus.text = result.message
+        if (::sendStatus.isInitialized) sendStatus.text = result.message
+        if (::status.isInitialized) status.text = result.message
+        toast(result.message)
+    }
+
+    private fun withPrinterClient(action: (PrinterClient) -> PrinterResult) {
+        val client = printerClient() ?: return
         saveUiState()
-        printerStatus.text = getString(R.string.querying)
+        showPrinterResult(PrinterResult(true, getString(R.string.querying)))
         Thread {
             val result = try { action(client) } catch (e: Exception) { PrinterResult(false, e.message ?: "Error") }
-            runOnUiThread { printerStatus.text = result.message }
+            runOnUiThread { showPrinterResult(result) }
         }.start()
+    }
+
+    private fun stopPrinterPolling() {
+        printerPollRunnable?.let { printerPollHandler?.removeCallbacks(it) }
+        printerPollHandler = null
+        printerPollRunnable = null
+    }
+
+    /** Keep the printer state visible after upload, refreshing every 5 seconds. */
+    private fun startPrinterPolling() {
+        stopPrinterPolling()
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val runnable = object : Runnable {
+            var attempts = 0
+            override fun run() {
+                val client = printerClient()
+                if (client == null || attempts++ >= 60) { stopPrinterPolling(); return }
+                Thread {
+                    val result = try { client.status() }
+                    catch (e: Exception) { PrinterResult(false, e.message ?: "Error") }
+                    runOnUiThread {
+                        printerStatus.text = result.message
+                        if (::sendStatus.isInitialized) sendStatus.text = result.message
+                        if (::status.isInitialized) status.text = result.message
+                        val active = result.ok && (
+                            result.message.contains("printing", ignoreCase = true) ||
+                            result.message.contains("печат", ignoreCase = true))
+                        if (active) handler.postDelayed(this, 5000) else stopPrinterPolling()
+                    }
+                }.start()
+            }
+        }
+        printerPollHandler = handler
+        printerPollRunnable = runnable
+        handler.postDelayed(runnable, 5000)
     }
 
     private fun sendToPrinter() {
         val file = gcodeFile
         if (file == null) { toast(getString(R.string.need_slice)); return }
-        val url = normalizeUrl(printerUrl.text.toString())
-        if (url == "http://") { toast(getString(R.string.need_url)); return }
-        val client = PrinterClient(url, printerKey.text.toString().trim(),
-            if (printerTypeSpinner.selectedItemPosition == 0) PrinterType.OCTOPRINT else PrinterType.KLIPPER)
+        val client = printerClient() ?: return
         val name = remoteName.text.toString().trim().ifEmpty { "cura-mobile.gcode" }
         val start = startPrintCheck.isChecked
         saveUiState()
-        printerStatus.text = getString(R.string.uploading)
+        stopPrinterPolling()
+        val pending = PrinterResult(true, getString(R.string.uploading))
+        printerStatus.text = pending.message
+        if (::sendStatus.isInitialized) sendStatus.text = pending.message
+        if (::status.isInitialized) status.text = pending.message
         Thread {
-            val result = client.uploadAndPrint(file, name, start)
-            runOnUiThread { printerStatus.text = result.message }
+            val result = try { client.uploadAndPrint(file, name, start) }
+            catch (e: Exception) { PrinterResult(false, e.message ?: "Error") }
+            runOnUiThread {
+                showPrinterResult(result)
+                if (result.ok && start) startPrinterPolling()
+            }
         }.start()
     }
 
