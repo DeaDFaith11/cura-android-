@@ -1245,7 +1245,6 @@ class MainActivity : Activity() {
     private fun showPrinterResult(result: PrinterResult) {
         printerStatus.text = result.message
         if (::sendStatus.isInitialized) sendStatus.text = result.message
-        if (::status.isInitialized) status.text = result.message
         toast(result.message)
     }
 
@@ -1280,7 +1279,6 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         printerStatus.text = result.message
                         if (::sendStatus.isInitialized) sendStatus.text = result.message
-                        if (::status.isInitialized) status.text = result.message
                         val active = result.ok && (
                             result.message.contains("printing", ignoreCase = true) ||
                             result.message.contains("печат", ignoreCase = true))
@@ -1305,7 +1303,6 @@ class MainActivity : Activity() {
         val pending = PrinterResult(true, getString(R.string.uploading))
         printerStatus.text = pending.message
         if (::sendStatus.isInitialized) sendStatus.text = pending.message
-        if (::status.isInitialized) status.text = pending.message
         Thread {
             val result = try { client.uploadAndPrint(file, name, start) }
             catch (e: Exception) { PrinterResult(false, e.message ?: "Error") }
